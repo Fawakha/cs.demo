@@ -16,11 +16,19 @@ export default function App() {
   const [error, setError] = useState('');
   const [selectedRound, setSelectedRound] = useState(null);
   const [jumpRequest, setJumpRequest] = useState(null);
+  const [hoveredGrenadeId, setHoveredGrenadeId] = useState(null);
+  const [pinnedGrenadeId, setPinnedGrenadeId] = useState(null);
 
   const pickDefaultRound = (data) => {
     const replays = data?.roundReplays || [];
     const firstWithFrames = replays.find((r) => r.frames && r.frames.length > 0);
     return firstWithFrames?.roundNumber ?? replays[0]?.roundNumber ?? 1;
+  };
+
+  const handleSelectRound = (roundNum) => {
+    setSelectedRound(roundNum);
+    setHoveredGrenadeId(null);
+    setPinnedGrenadeId(null);
   };
 
   const handleAnalyze = async ({ demoFile, steamId }) => {
@@ -40,7 +48,7 @@ export default function App() {
         onProgress: (progress) => setUploadProgress(progress),
       });
       setAnalysis(result);
-      setSelectedRound(pickDefaultRound(result));
+      handleSelectRound(pickDefaultRound(result));
       setJumpRequest(null);
       setIsMockMode(false);
     } catch (err) {
@@ -57,7 +65,7 @@ export default function App() {
   const handleLoadMock = () => {
     setError('');
     setAnalysis(MOCK_DEMO_ANALYSIS);
-    setSelectedRound(pickDefaultRound(MOCK_DEMO_ANALYSIS));
+    handleSelectRound(pickDefaultRound(MOCK_DEMO_ANALYSIS));
     setJumpRequest(null);
     setIsMockMode(true);
   };
@@ -72,9 +80,18 @@ export default function App() {
     );
   }, [analysis, selectedRound]);
 
-  const handleJumpToTime = (seconds) => {
-    setJumpRequest({ time: seconds, seq: Date.now() });
+  const handleSelectGrenade = (grenade) => {
+    if (!grenade) return;
+    setPinnedGrenadeId(grenade.id || null);
+    const det = grenade.detonateTimeSeconds ?? grenade.startSeconds ?? 0;
+    const throwSec =
+      grenade.throwTimeSeconds != null && grenade.throwTimeSeconds <= det
+        ? grenade.throwTimeSeconds
+        : Math.max(0, det - 1.2);
+    setJumpRequest({ time: throwSec, autoPlay: false, seq: Date.now() });
   };
+
+  const activeHighlightedGrenadeId = hoveredGrenadeId || pinnedGrenadeId;
 
   return (
     <div className="app-shell">
@@ -189,15 +206,22 @@ export default function App() {
               radarEvents={analysis.radarEvents || []}
               roundReplays={analysis.roundReplays || []}
               selectedRound={selectedRoundReplay?.roundNumber ?? null}
-              onSelectRound={setSelectedRound}
+              onSelectRound={handleSelectRound}
               jumpRequest={jumpRequest}
+              highlightedGrenadeId={activeHighlightedGrenadeId}
+              onClearHighlightedGrenade={() => {
+                setHoveredGrenadeId(null);
+                setPinnedGrenadeId(null);
+              }}
             />
 
             <UtilityPanel
               summary={analysis.summary}
               selectedRoundReplay={selectedRoundReplay}
               selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
-              onJumpToTime={handleJumpToTime}
+              highlightedGrenadeId={activeHighlightedGrenadeId}
+              onHoverGrenade={setHoveredGrenadeId}
+              onSelectGrenade={handleSelectGrenade}
             />
 
             <RoundsTimeline rounds={analysis.rounds} />
@@ -223,9 +247,9 @@ export default function App() {
               </div>
               <div className="onboarding-card">
                 <span className="step-num mono">03</span>
-                <h4>Дивіться 2D-реплей та гранати</h4>
+                <h4>Дивіться 2D-реплей і траєкторії гранат</h4>
                 <p>
-                  Аналізуйте пораундовий 2D-реплей на офіційних картах CS2, ефективність гранат, Open Duels та ранні смерті до 25с.
+                  Аналізуйте пораундовий 2D-реплей на офіційних картах CS2, дуги польоту гранат із відскоками, Open Duels та ранні смерті &lt;25с.
                 </p>
               </div>
             </div>

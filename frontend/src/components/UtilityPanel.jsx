@@ -12,22 +12,29 @@ const GRENADE_META = {
   Molotov: { label: 'Molotov', icon: '🔥', cls: 'nade-molotov' },
   Flash: { label: 'Flash', icon: '✦', cls: 'nade-flash' },
   HE: { label: 'HE', icon: '✹', cls: 'nade-he' },
+  Decoy: { label: 'Decoy', icon: '◎', cls: 'nade-smoke' },
 };
 
 export default function UtilityPanel({
   summary,
   selectedRoundReplay,
   selectedRoundNumber,
-  onJumpToTime,
+  highlightedGrenadeId,
+  onHoverGrenade,
+  onSelectGrenade,
 }) {
-  const [scope, setScope] = useState('all'); // 'all' | 'player'
+  const [scope, setScope] = useState('all');
 
   const grenades = selectedRoundReplay?.grenades || [];
 
   const filteredGrenades = useMemo(() => {
     const list =
       scope === 'player' ? grenades.filter((g) => g.isTargetPlayer) : grenades;
-    return [...list].sort((a, b) => a.startSeconds - b.startSeconds);
+    return [...list].sort(
+      (a, b) =>
+        (a.detonateTimeSeconds ?? a.startSeconds ?? 0) -
+        (b.detonateTimeSeconds ?? b.startSeconds ?? 0)
+    );
   }, [grenades, scope]);
 
   const playerNadesCount = useMemo(
@@ -41,18 +48,18 @@ export default function UtilityPanel({
         <div>
           <h3 className="panel-title">Аналітика гранат (Utility) та розмінів</h3>
           <p className="panel-subtitle">
-            Ефективність гранат за матч і детальний лог гранат у вибраному раунді — клікніть по гранаті, щоб перемотати 2D-реплей.
+            Наведіть на гранату, щоб підсвітити її повну траєкторію на 2D-радарі, або клікніть, щоб перемотати на момент кидка.
           </p>
         </div>
         {selectedRoundNumber && (
-          <span className="pill pill-muted mono">Раунд {selectedRoundNumber}</span>
+          <span className="pill pill-crimson mono">Раунд {selectedRoundNumber}</span>
         )}
       </div>
 
       <div className="utility-kpi-grid">
         <div className="utility-kpi-card">
           <span className="utility-kpi-label">Utility Damage</span>
-          <span className="utility-kpi-value mono text-amber">
+          <span className="utility-kpi-value mono text-crimson">
             {summary?.utilityDamage ?? 0} <small>HP</small>
           </span>
           <span className="utility-kpi-sub">HE + Molotov / Incendiary</span>
@@ -60,7 +67,7 @@ export default function UtilityPanel({
 
         <div className="utility-kpi-card">
           <span className="utility-kpi-label">Засліплено ворогів</span>
-          <span className="utility-kpi-value mono text-cyan">
+          <span className="utility-kpi-value mono text-amber">
             {summary?.enemiesFlashed ?? 0}
           </span>
           <span className="utility-kpi-sub">Сліпота ≥ 0.4с від ваших флешок</span>
@@ -119,26 +126,42 @@ export default function UtilityPanel({
               icon: '•',
               cls: 'nade-smoke',
             };
+            const detSec = g.detonateTimeSeconds ?? g.startSeconds ?? 0;
+            const endSec = g.endTimeSeconds ?? g.endSeconds ?? detSec;
+            const throwSec = g.throwTimeSeconds ?? Math.max(0, detSec - 1.2);
+            const bounceCount = g.bounces?.length || 0;
             const flashedCount = g.flashedEnemies?.length || 0;
             const totalBlindSec = (g.flashedEnemies || []).reduce(
               (acc, f) => acc + (f.duration || 0),
               0
             );
+            const isHighlighted = highlightedGrenadeId && g.id === highlightedGrenadeId;
 
             return (
               <button
-                key={`${g.type}-${g.startSeconds}-${idx}`}
+                key={g.id || `${g.type}-${detSec}-${idx}`}
                 type="button"
-                className={`grenade-card ${meta.cls} ${g.isTargetPlayer ? 'is-target' : ''}`}
-                onClick={() => onJumpToTime?.(g.startSeconds)}
-                title="Перемотати 2D-реплей на момент спрацювання гранати"
+                className={[
+                  'grenade-card',
+                  meta.cls,
+                  g.isTargetPlayer ? 'is-target' : '',
+                  isHighlighted ? 'is-highlighted' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onMouseEnter={() => onHoverGrenade?.(g.id || null)}
+                onMouseLeave={() => onHoverGrenade?.(null)}
+                onFocus={() => onHoverGrenade?.(g.id || null)}
+                onBlur={() => onHoverGrenade?.(null)}
+                onClick={() => onSelectGrenade?.(g)}
+                title="Клікніть, щоб підсвітити траєкторію та перемотати 2D-реплей на момент кидка"
               >
                 <div className="grenade-card-top">
                   <span className={`grenade-badge ${meta.cls}`}>
                     <span aria-hidden="true">{meta.icon}</span> {meta.label}
                   </span>
                   <span className="grenade-time mono">
-                    {formatClock(g.startSeconds)}
+                    {formatClock(throwSec)} → {formatClock(detSec)}
                   </span>
                 </div>
 
@@ -155,7 +178,7 @@ export default function UtilityPanel({
                 <div className="grenade-effect mono">
                   {g.type === 'Flash' &&
                     (flashedCount > 0 ? (
-                      <span className="text-cyan">
+                      <span className="text-amber">
                         Засліплено {flashedCount} ({totalBlindSec.toFixed(1)}с)
                       </span>
                     ) : (
@@ -164,32 +187,36 @@ export default function UtilityPanel({
 
                   {(g.type === 'HE' || g.type === 'Molotov') &&
                     (g.damage > 0 ? (
-                      <span className="text-amber">Урон ворогам: -{g.damage} HP</span>
+                      <span className="text-crimson">Урон ворогам: -{g.damage} HP</span>
                     ) : (
                       <span className="muted">
                         {g.type === 'Molotov'
-                          ? `Горів ${Math.max(1, g.endSeconds - g.startSeconds).toFixed(1)}с · 0 урону`
+                          ? `Горів ${Math.max(1, endSec - detSec).toFixed(1)}с · 0 урону`
                           : '0 урону'}
                       </span>
                     ))}
 
                   {g.type === 'Smoke' && (
                     <span className="muted">
-                      Тривалість: {Math.max(1, g.endSeconds - g.startSeconds).toFixed(0)}с (
-                      {formatClock(g.startSeconds)} → {formatClock(g.endSeconds)})
+                      Дим {Math.max(1, endSec - detSec).toFixed(0)}с ({formatClock(detSec)} →{' '}
+                      {formatClock(endSec)})
                     </span>
                   )}
                 </div>
 
-                {flashedCount > 0 && (
-                  <div className="grenade-victims">
-                    {g.flashedEnemies.map((fe, i) => (
+                <div className="grenade-meta-pills">
+                  {bounceCount > 0 && (
+                    <span className="bounce-pill mono">
+                      ○ {bounceCount} {bounceCount === 1 ? 'відскік' : 'відскоки'}
+                    </span>
+                  )}
+                  {flashedCount > 0 &&
+                    g.flashedEnemies.map((fe, i) => (
                       <span key={i} className="victim-pill mono">
                         {fe.name} · {fe.duration.toFixed(1)}с
                       </span>
                     ))}
-                  </div>
-                )}
+                </div>
               </button>
             );
           })}

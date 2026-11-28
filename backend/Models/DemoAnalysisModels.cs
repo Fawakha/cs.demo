@@ -141,11 +141,28 @@ public sealed class ReplayPlayerState
     public bool IsFlashed { get; set; }
 }
 
-public sealed class RoundGrenadeEvent
+public sealed class GrenadeTrajectoryPoint
 {
-    public string Type { get; set; } = string.Empty; // Smoke, Molotov, Flash, HE
+    public double TimeSeconds { get; set; }
     public float X { get; set; }
     public float Y { get; set; }
+}
+
+public sealed class GrenadeBouncePoint
+{
+    public float X { get; set; }
+    public float Y { get; set; }
+}
+
+public sealed class RoundGrenadeEvent
+{
+    public string Id { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty; // Smoke, Molotov, Flash, HE, Decoy
+    public float X { get; set; }
+    public float Y { get; set; }
+    public double ThrowTimeSeconds { get; set; }
+    public double DetonateTimeSeconds { get; set; }
+    public double EndTimeSeconds { get; set; }
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
     public string ThrowerSteamId { get; set; } = string.Empty;
@@ -154,6 +171,8 @@ public sealed class RoundGrenadeEvent
     public bool IsTargetPlayer { get; set; }
     public int Damage { get; set; }
     public List<FlashedEnemyInfo> FlashedEnemies { get; set; } = new();
+    public List<GrenadeTrajectoryPoint> Trajectory { get; set; } = new();
+    public List<GrenadeBouncePoint> Bounces { get; set; } = new();
 }
 
 public sealed class FlashedEnemyInfo

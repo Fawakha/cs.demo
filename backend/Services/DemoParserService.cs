@@ -9,6 +9,7 @@ public sealed class DemoParserService
     private const double EarlyDeathThresholdSeconds = 25.0;
     private const double TradeWindowSeconds = 4.0;
     private const float SnapshotIntervalSeconds = 0.25f;
+    private const int GrenadeSampleTickInterval = 4;
     private const float MinBlindDurationSeconds = 0.4f;
     private const ulong MinValidSteamId64 = 76561197960265728UL;
 
@@ -421,6 +422,215 @@ public sealed class DemoParserService
             return Math.Round(Math.Max(0.0, elapsed), 2);
         }
 
+        static string GetProjectileType(CBaseCSGrenadeProjectile proj) => proj switch
+        {
+            CSmokeGrenadeProjectile => "Smoke",
+            CFlashbangProjectile => "Flash",
+            CHEGrenadeProjectile => "HE",
+            CMolotovProjectile => "Molotov",
+            CDecoyProjectile => "Decoy",
+            _ => "Unknown",
+        };
+
+        static CCSPlayerController? ResolveProjectileThrower(CBaseCSGrenadeProjectile proj)
+        {
+            if (proj.Thrower?.OriginalController is { } throwerCtrl)
+            {
+                return throwerCtrl;
+            }
+
+            if (proj.OwnerEntity is CCSPlayerPawn ownerPawn && ownerPawn.OriginalController is { } ownerCtrl)
+            {
+                return ownerCtrl;
+            }
+
+            return null;
+        }
+
+        void AppendTrajectoryPoint(TrackedProjectile tracked, double timeSec, float x, float y, bool force = false)
+        {
+            var rx = MathF.Round(x, 1);
+            var ry = MathF.Round(y, 1);
+            if (!force && tracked.Trajectory.Count > 0)
+            {
+                var last = tracked.Trajectory[^1];
+                var dx = rx - last.X;
+                var dy = ry - last.Y;
+                if ((dx * dx + dy * dy) < 4.0f)
+                {
+                    return;
+                }
+            }
+
+            tracked.Trajectory.Add(new GrenadeTrajectoryPoint
+            {
+                TimeSeconds = Math.Round(timeSec, 2),
+                X = rx,
+                Y = ry,
+            });
+        }
+
+        void SampleActiveProjectiles(RoundAccumulator round)
+        {
+            if (round.ActiveProjectiles.Count == 0 || round.Finalized)
+            {
+                return;
+            }
+
+            var tick = demo.CurrentDemoTick.Value;
+            var sec = GetSecondsSinceFreezeEnd(round);
+
+            foreach (var tracked in round.ActiveProjectiles.Values)
+            {
+                var proj = tracked.Projectile;
+
+                if (tracked.ThrowerSteamId == 0UL)
+                {
+                    var ctrl = ResolveProjectileThrower(proj);
+                    if (ctrl is not null && ctrl.SteamID >= MinValidSteamId64)
+                    {
+                        tracked.ThrowerSteamId = ctrl.SteamID;
+                        tracked.ThrowerName = ctrl.PlayerName ?? ctrl.SteamID.ToString();
+                        tracked.ThrowerTeam = FormatSide(ctrl.CSTeamNum);
+                    }
+                }
+
+                var pos = proj.Origin;
+                if (pos.X == 0f && pos.Y == 0f)
+                {
+                    continue;
+                }
+
+                // Engine-accurate bounce detection via projectile.Bounces counter
+                if (proj.Bounces > tracked.LastBounceCount)
+                {
+                    tracked.LastBounceCount = proj.Bounces;
+                    tracked.Bounces.Add(new GrenadeBouncePoint
+                    {
+                        X = MathF.Round(pos.X, 1),
+                        Y = MathF.Round(pos.Y, 1),
+                    });
+                    AppendTrajectoryPoint(tracked, sec, pos.X, pos.Y, force: true);
+                    tracked.LastSampleTick = tick;
+                    continue;
+                }
+
+                if (tick - tracked.LastSampleTick >= GrenadeSampleTickInterval)
+                {
+                    AppendTrajectoryPoint(tracked, sec, pos.X, pos.Y);
+                    tracked.LastSampleTick = tick;
+                }
+            }
+        }
+
+        TrackedProjectile? MatchProjectileForDetonation(
+            RoundAccumulator round,
+            int entityId,
+            string grenadeType,
+            ulong throwerSteamId,
+            float detX,
+            float detY,
+            double detSeconds)
+        {
+            // 1. Exact EntityIndex match (Smoke, Flash, HE)
+            if (entityId > 0)
+            {
+                if (round.ActiveProjectiles.TryGetValue(entityId, out var activeMatch) && !activeMatch.Linked)
+                {
+                    activeMatch.Linked = true;
+                    return activeMatch;
+                }
+
+                var finishedById = round.FinishedProjectiles.LastOrDefault(p =>
+                    !p.Linked && p.EntityId == entityId && p.Type == grenadeType);
+                if (finishedById is not null)
+                {
+                    finishedById.Linked = true;
+                    return finishedById;
+                }
+            }
+
+            // 2. Spatial + temporal match (essential for Molotov/Inferno where Inferno has a new EntityId)
+            var candidates = round.ActiveProjectiles.Values
+                .Concat(round.FinishedProjectiles)
+                .Where(p => !p.Linked
+                    && p.Type == grenadeType
+                    && p.Trajectory.Count > 0
+                    && detSeconds >= p.ThrowTimeSeconds - 0.2
+                    && detSeconds - p.ThrowTimeSeconds <= 8.5);
+
+            TrackedProjectile? best = null;
+            var bestScore = double.MaxValue;
+
+            foreach (var cand in candidates)
+            {
+                var last = cand.Trajectory[^1];
+                var dx = last.X - detX;
+                var dy = last.Y - detY;
+                var dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist > 320.0)
+                {
+                    continue;
+                }
+
+                var score = dist;
+                if (throwerSteamId > 0 && cand.ThrowerSteamId == throwerSteamId)
+                {
+                    score *= 0.25;
+                }
+
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = cand;
+                }
+            }
+
+            if (best is not null)
+            {
+                best.Linked = true;
+            }
+
+            return best;
+        }
+
+        void AttachTrajectoryToGrenade(RoundGrenadeEvent grenade, TrackedProjectile? tracked, double detSeconds, float detX, float detY)
+        {
+            if (tracked is not null)
+            {
+                grenade.ThrowTimeSeconds = Math.Round(tracked.ThrowTimeSeconds, 2);
+                grenade.Trajectory.AddRange(tracked.Trajectory);
+                grenade.Bounces.AddRange(tracked.Bounces);
+
+                // Ensure final detonation coordinate is the last point of the flight line
+                var rx = MathF.Round(detX, 1);
+                var ry = MathF.Round(detY, 1);
+                if (grenade.Trajectory.Count == 0
+                    || Math.Abs(grenade.Trajectory[^1].X - rx) > 1.5f
+                    || Math.Abs(grenade.Trajectory[^1].Y - ry) > 1.5f)
+                {
+                    grenade.Trajectory.Add(new GrenadeTrajectoryPoint
+                    {
+                        TimeSeconds = Math.Round(detSeconds, 2),
+                        X = rx,
+                        Y = ry,
+                    });
+                }
+
+                if (string.IsNullOrEmpty(grenade.ThrowerSteamId) && tracked.ThrowerSteamId >= MinValidSteamId64)
+                {
+                    grenade.ThrowerSteamId = tracked.ThrowerSteamId.ToString();
+                    grenade.ThrowerName = tracked.ThrowerName;
+                    grenade.ThrowerTeam = tracked.ThrowerTeam;
+                    grenade.IsTargetPlayer = tracked.ThrowerSteamId == targetSteamId;
+                }
+            }
+            else
+            {
+                grenade.ThrowTimeSeconds = Math.Round(Math.Max(0.0, detSeconds - 1.2), 2);
+            }
+        }
+
         void CaptureReplaySnapshot(RoundAccumulator round, bool force = false)
         {
             if (round.Finalized || !round.FreezeEndGameTime.HasValue)
@@ -516,20 +726,21 @@ public sealed class DemoParserService
                 }
             }
 
-            // Clamp any open smoke/molotov end times to reasonable durations
             var roundEndCap = Math.Max(currentRound.DurationSeconds, 5.0);
             foreach (var g in currentRound.Grenades)
             {
-                if (g.EndSeconds <= g.StartSeconds)
+                if (g.EndTimeSeconds <= g.DetonateTimeSeconds)
                 {
-                    g.EndSeconds = g.Type switch
+                    g.EndTimeSeconds = g.Type switch
                     {
-                        "Smoke" => Math.Round(Math.Min(g.StartSeconds + 20.0, roundEndCap + 2.0), 1),
-                        "Molotov" => Math.Round(Math.Min(g.StartSeconds + 7.0, roundEndCap + 2.0), 1),
-                        "Flash" => Math.Round(g.StartSeconds + 1.5, 1),
-                        _ => Math.Round(g.StartSeconds + 1.0, 1),
+                        "Smoke" => Math.Round(Math.Min(g.DetonateTimeSeconds + 20.0, roundEndCap + 2.0), 1),
+                        "Molotov" => Math.Round(Math.Min(g.DetonateTimeSeconds + 7.0, roundEndCap + 2.0), 1),
+                        "Flash" => Math.Round(g.DetonateTimeSeconds + 1.5, 1),
+                        _ => Math.Round(g.DetonateTimeSeconds + 1.0, 1),
                     };
                 }
+                g.StartSeconds = g.DetonateTimeSeconds;
+                g.EndSeconds = g.EndTimeSeconds;
             }
 
             currentRound.Finalized = true;
@@ -561,6 +772,66 @@ public sealed class DemoParserService
             currentRound = round;
             return round;
         }
+
+        // Projectile lifecycle hooks for grenade flight trajectories & wall bounces
+        demo.EntityEvents.CBaseCSGrenadeProjectile.Create += proj =>
+        {
+            if (!IsLivePlay())
+            {
+                return;
+            }
+
+            var grenadeType = GetProjectileType(proj);
+            if (grenadeType == "Unknown")
+            {
+                return;
+            }
+
+            currentRound ??= StartNewRound();
+            var entityId = (int)proj.EntityIndex.Value;
+            var sec = GetSecondsSinceFreezeEnd(currentRound);
+            var thrower = ResolveProjectileThrower(proj);
+
+            var tracked = new TrackedProjectile
+            {
+                EntityId = entityId,
+                Projectile = proj,
+                Type = grenadeType,
+                ThrowTimeSeconds = sec,
+                ThrowerSteamId = thrower?.SteamID ?? 0UL,
+                ThrowerName = thrower?.PlayerName ?? "Unknown",
+                ThrowerTeam = thrower is not null ? FormatSide(thrower.CSTeamNum) : "Unknown",
+                LastSampleTick = demo.CurrentDemoTick.Value,
+                LastBounceCount = proj.Bounces,
+            };
+
+            var pos = proj.Origin;
+            if (pos.X != 0f || pos.Y != 0f)
+            {
+                AppendTrajectoryPoint(tracked, sec, pos.X, pos.Y, force: true);
+            }
+
+            currentRound.ActiveProjectiles[entityId] = tracked;
+        };
+
+        demo.EntityEvents.CBaseCSGrenadeProjectile.Delete += proj =>
+        {
+            if (currentRound is null)
+            {
+                return;
+            }
+
+            var entityId = (int)proj.EntityIndex.Value;
+            if (currentRound.ActiveProjectiles.Remove(entityId, out var tracked))
+            {
+                var pos = proj.Origin;
+                if (pos.X != 0f || pos.Y != 0f)
+                {
+                    AppendTrajectoryPoint(tracked, GetSecondsSinceFreezeEnd(currentRound), pos.X, pos.Y);
+                }
+                currentRound.FinishedProjectiles.Add(tracked);
+            }
+        };
 
         demo.Source1GameEvents.RoundAnnounceMatchStart += _ =>
         {
@@ -653,19 +924,26 @@ public sealed class DemoParserService
             var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
+            var endSec = Math.Round(seconds + 20.0, 1);
 
             var grenade = new RoundGrenadeEvent
             {
+                Id = $"r{currentRound.RoundNumber}-g{currentRound.Grenades.Count + 1}",
                 Type = "Smoke",
                 X = MathF.Round(e.X, 1),
                 Y = MathF.Round(e.Y, 1),
+                DetonateTimeSeconds = seconds,
+                EndTimeSeconds = endSec,
                 StartSeconds = seconds,
-                EndSeconds = Math.Round(seconds + 20.0, 1),
+                EndSeconds = endSec,
                 ThrowerSteamId = throwerId > 0 ? throwerId.ToString() : string.Empty,
                 ThrowerName = thrower?.PlayerName ?? "Unknown",
                 ThrowerTeam = thrower is not null ? FormatSide(thrower.CSTeamNum) : "Unknown",
                 IsTargetPlayer = throwerId == targetSteamId,
             };
+
+            var tracked = MatchProjectileForDetonation(currentRound, e.Entityid, "Smoke", throwerId, e.X, e.Y, seconds);
+            AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
 
             currentRound.Grenades.Add(grenade);
             currentRound.SmokesByEntityId[e.Entityid] = grenade;
@@ -681,8 +959,9 @@ public sealed class DemoParserService
             if (currentRound.SmokesByEntityId.TryGetValue(e.Entityid, out var smoke))
             {
                 var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
-                if (seconds > smoke.StartSeconds)
+                if (seconds > smoke.DetonateTimeSeconds)
                 {
+                    smoke.EndTimeSeconds = seconds;
                     smoke.EndSeconds = seconds;
                 }
             }
@@ -703,7 +982,6 @@ public sealed class DemoParserService
             var throwerName = "Unknown";
             var throwerTeam = "Unknown";
 
-            // Try resolving thrower directly from CInferno entity
             if (e.Entityid > 0)
             {
                 var infernoEntity = demo.GetEntityByIndex<CInferno>(new CEntityIndex((uint)e.Entityid));
@@ -719,7 +997,6 @@ public sealed class DemoParserService
                 }
             }
 
-            // Fallback to most recent molotov/incendiary throw within 7s
             while (pendingMolotovThrowers.Count > 0 && (now - pendingMolotovThrowers.Peek().GameTime) > 7.5f)
             {
                 pendingMolotovThrowers.Dequeue();
@@ -733,18 +1010,25 @@ public sealed class DemoParserService
                 throwerTeam = pending.Team;
             }
 
+            var endSec = Math.Round(seconds + 7.0, 1);
             var grenade = new RoundGrenadeEvent
             {
+                Id = $"r{currentRound.RoundNumber}-g{currentRound.Grenades.Count + 1}",
                 Type = "Molotov",
                 X = MathF.Round(e.X, 1),
                 Y = MathF.Round(e.Y, 1),
+                DetonateTimeSeconds = seconds,
+                EndTimeSeconds = endSec,
                 StartSeconds = seconds,
-                EndSeconds = Math.Round(seconds + 7.0, 1),
+                EndSeconds = endSec,
                 ThrowerSteamId = throwerId > 0 ? throwerId.ToString() : string.Empty,
                 ThrowerName = throwerName,
                 ThrowerTeam = throwerTeam,
                 IsTargetPlayer = throwerId == targetSteamId,
             };
+
+            var tracked = MatchProjectileForDetonation(currentRound, 0, "Molotov", throwerId, e.X, e.Y, seconds);
+            AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
 
             currentRound.Grenades.Add(grenade);
             currentRound.InfernosByEntityId[e.Entityid] = grenade;
@@ -760,8 +1044,9 @@ public sealed class DemoParserService
             if (currentRound.InfernosByEntityId.TryGetValue(entityId, out var inferno))
             {
                 var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
-                if (seconds > inferno.StartSeconds)
+                if (seconds > inferno.DetonateTimeSeconds)
                 {
+                    inferno.EndTimeSeconds = seconds;
                     inferno.EndSeconds = seconds;
                 }
             }
@@ -781,19 +1066,26 @@ public sealed class DemoParserService
             var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
+            var endSec = Math.Round(seconds + 1.5, 1);
 
             var grenade = new RoundGrenadeEvent
             {
+                Id = $"r{currentRound.RoundNumber}-g{currentRound.Grenades.Count + 1}",
                 Type = "Flash",
                 X = MathF.Round(e.X, 1),
                 Y = MathF.Round(e.Y, 1),
+                DetonateTimeSeconds = seconds,
+                EndTimeSeconds = endSec,
                 StartSeconds = seconds,
-                EndSeconds = Math.Round(seconds + 1.5, 1),
+                EndSeconds = endSec,
                 ThrowerSteamId = throwerId > 0 ? throwerId.ToString() : string.Empty,
                 ThrowerName = thrower?.PlayerName ?? "Unknown",
                 ThrowerTeam = thrower is not null ? FormatSide(thrower.CSTeamNum) : "Unknown",
                 IsTargetPlayer = throwerId == targetSteamId,
             };
+
+            var tracked = MatchProjectileForDetonation(currentRound, e.Entityid, "Flash", throwerId, e.X, e.Y, seconds);
+            AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
 
             currentRound.Grenades.Add(grenade);
             currentRound.FlashesByEntityId[e.Entityid] = grenade;
@@ -839,12 +1131,11 @@ public sealed class DemoParserService
 
             if (!currentRound.FlashesByEntityId.TryGetValue(e.Entityid, out var flashEvent))
             {
-                // Fallback: match the latest flash by this thrower within 1.5s
                 var sec = GetSecondsSinceFreezeEnd(currentRound);
                 flashEvent = currentRound.Grenades.LastOrDefault(g =>
                     g.Type == "Flash"
                     && g.ThrowerSteamId == attacker.SteamID.ToString()
-                    && Math.Abs(sec - g.StartSeconds) <= 1.5);
+                    && Math.Abs(sec - g.DetonateTimeSeconds) <= 1.5);
             }
 
             if (flashEvent is not null)
@@ -869,19 +1160,26 @@ public sealed class DemoParserService
             var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
+            var endSec = Math.Round(seconds + 1.0, 1);
 
             var grenade = new RoundGrenadeEvent
             {
+                Id = $"r{currentRound.RoundNumber}-g{currentRound.Grenades.Count + 1}",
                 Type = "HE",
                 X = MathF.Round(e.X, 1),
                 Y = MathF.Round(e.Y, 1),
+                DetonateTimeSeconds = seconds,
+                EndTimeSeconds = endSec,
                 StartSeconds = seconds,
-                EndSeconds = Math.Round(seconds + 1.0, 1),
+                EndSeconds = endSec,
                 ThrowerSteamId = throwerId > 0 ? throwerId.ToString() : string.Empty,
                 ThrowerName = thrower?.PlayerName ?? "Unknown",
                 ThrowerTeam = thrower is not null ? FormatSide(thrower.CSTeamNum) : "Unknown",
                 IsTargetPlayer = throwerId == targetSteamId,
             };
+
+            var tracked = MatchProjectileForDetonation(currentRound, e.Entityid, "HE", throwerId, e.X, e.Y, seconds);
+            AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
 
             currentRound.Grenades.Add(grenade);
             currentRound.LastHeByThrower[throwerId] = grenade;
@@ -922,11 +1220,10 @@ public sealed class DemoParserService
                 || e.Weapon.Equals("molotov", StringComparison.OrdinalIgnoreCase)
                 || e.Weapon.Equals("incgrenade", StringComparison.OrdinalIgnoreCase);
 
-            // Attribute enemy damage to HE / Molotov grenade events
             if (isHe && currentRound.LastHeByThrower.TryGetValue(attacker.SteamID, out var heEvent))
             {
                 var sec = GetSecondsSinceFreezeEnd(currentRound);
-                if (Math.Abs(sec - heEvent.StartSeconds) <= 1.5)
+                if (Math.Abs(sec - heEvent.DetonateTimeSeconds) <= 1.5)
                 {
                     heEvent.Damage += dmg;
                 }
@@ -938,13 +1235,13 @@ public sealed class DemoParserService
                 var molotovEvent = currentRound.Grenades.LastOrDefault(g =>
                     g.Type == "Molotov"
                     && g.ThrowerSteamId == attackerIdStr
-                    && sec >= g.StartSeconds - 0.5
-                    && sec <= g.EndSeconds + 1.0)
+                    && sec >= g.DetonateTimeSeconds - 0.5
+                    && sec <= g.EndTimeSeconds + 1.0)
                     ?? currentRound.Grenades.LastOrDefault(g =>
                         g.Type == "Molotov"
                         && string.IsNullOrEmpty(g.ThrowerSteamId)
-                        && sec >= g.StartSeconds - 0.5
-                        && sec <= g.EndSeconds + 1.0);
+                        && sec >= g.DetonateTimeSeconds - 0.5
+                        && sec <= g.EndTimeSeconds + 1.0);
 
                 if (molotovEvent is not null)
                 {
@@ -1010,7 +1307,6 @@ public sealed class DemoParserService
                     ? currentRound.PlayerSide
                     : lastKnownSide);
 
-            // Detect trade kill (victim killed one of attacker's teammates within 4.0s)
             var isTradeKill = false;
             if (isEnemyKill)
             {
@@ -1022,7 +1318,6 @@ public sealed class DemoParserService
                 currentRound.RecentDeaths.Add((seconds, victim!.SteamID, victim.CSTeamNum, attacker!.SteamID));
             }
 
-            // Record every kill into round replay for full 10-player replay visualization
             if (victim is not null)
             {
                 currentRound.ReplayKills.Add(new RoundReplayKill
@@ -1045,7 +1340,6 @@ public sealed class DemoParserService
                 });
             }
 
-            // Target got a kill
             if (isEnemyKill && attacker!.SteamID == targetSteamId)
             {
                 totalKills++;
@@ -1121,7 +1415,6 @@ public sealed class DemoParserService
                 }
             }
 
-            // Target got an assist / flash assist
             if (assister is not null
                 && victim is not null
                 && assister.SteamID == targetSteamId
@@ -1136,7 +1429,6 @@ public sealed class DemoParserService
                 }
             }
 
-            // Target died
             if (victim is not null && victim.SteamID == targetSteamId)
             {
                 totalDeaths++;
@@ -1232,6 +1524,7 @@ public sealed class DemoParserService
             {
                 if (currentRound is not null && IsLivePlay())
                 {
+                    SampleActiveProjectiles(currentRound);
                     CaptureReplaySnapshot(currentRound);
                 }
             }
@@ -1473,6 +1766,22 @@ public sealed class DemoParserService
         public int Headshots { get; set; }
     }
 
+    private sealed class TrackedProjectile
+    {
+        public int EntityId { get; init; }
+        public required CBaseCSGrenadeProjectile Projectile { get; init; }
+        public string Type { get; init; } = string.Empty;
+        public double ThrowTimeSeconds { get; init; }
+        public ulong ThrowerSteamId { get; set; }
+        public string ThrowerName { get; set; } = "Unknown";
+        public string ThrowerTeam { get; set; } = "Unknown";
+        public int LastSampleTick { get; set; }
+        public int LastBounceCount { get; set; }
+        public bool Linked { get; set; }
+        public List<GrenadeTrajectoryPoint> Trajectory { get; } = new();
+        public List<GrenadeBouncePoint> Bounces { get; } = new();
+    }
+
     private sealed class RoundAccumulator
     {
         public int RoundNumber { get; set; }
@@ -1506,5 +1815,7 @@ public sealed class DemoParserService
         public Dictionary<int, RoundGrenadeEvent> InfernosByEntityId { get; } = new();
         public Dictionary<int, RoundGrenadeEvent> FlashesByEntityId { get; } = new();
         public Dictionary<ulong, RoundGrenadeEvent> LastHeByThrower { get; } = new();
+        public Dictionary<int, TrackedProjectile> ActiveProjectiles { get; } = new();
+        public List<TrackedProjectile> FinishedProjectiles { get; } = new();
     }
 }

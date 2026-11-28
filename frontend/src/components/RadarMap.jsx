@@ -14,6 +14,27 @@ const RADAR_SIZE = 1024;
 const HOVER_HIT_RADIUS_PX = 20;
 const PLAYBACK_SPEEDS = [1, 2, 4];
 
+const TRAJECTORY_FILTERS = [
+  { key: 'all', label: 'Усі' },
+  { key: 'mine', label: 'Тільки мої' },
+  { key: 'Smoke', label: 'Смок' },
+  { key: 'Flash', label: 'Флеш' },
+  { key: 'Molotov', label: 'Молік' },
+  { key: 'HE', label: 'HE' },
+];
+
+const NADE_COLORS = {
+  Smoke: { stroke: '#E2E8F0', glow: 'rgba(226, 232, 240, 0.75)', fill: '#F8FAFC' },
+  Flash: { stroke: '#FDE047', glow: 'rgba(253, 224, 71, 0.85)', fill: '#FEF9C3' },
+  Molotov: { stroke: '#FB923C', glow: 'rgba(251, 146, 60, 0.85)', fill: '#F97316' },
+  HE: { stroke: '#FF2A44', glow: 'rgba(255, 42, 68, 0.85)', fill: '#FF2A44' },
+  Decoy: { stroke: '#94A3B8', glow: 'rgba(148, 163, 184, 0.65)', fill: '#CBD5E1' },
+};
+
+function getNadeStyle(type) {
+  return NADE_COLORS[type] || NADE_COLORS.Smoke;
+}
+
 function normalizeMapKey(mapName) {
   if (!mapName) return '';
   return mapName.trim().toLowerCase().replace(/^maps[\\/]/, '').replace(/\.bsp$/, '');
@@ -31,8 +52,46 @@ function lerp(a, b, t) {
 }
 
 function lerpAngleDeg(a, b, t) {
-  let diff = ((b - a + 540) % 360) - 180;
+  const diff = ((b - a + 540) % 360) - 180;
   return a + diff * t;
+}
+
+function getGrenadeTimings(g) {
+  const det = g.detonateTimeSeconds ?? g.startSeconds ?? 0;
+  const throwT =
+    g.throwTimeSeconds != null && g.throwTimeSeconds <= det
+      ? g.throwTimeSeconds
+      : g.trajectory?.length > 0
+        ? g.trajectory[0].timeSeconds
+        : Math.max(0, det - 1.2);
+  const endT = g.endTimeSeconds ?? g.endSeconds ?? det + 1.5;
+  return { throwT, det, endT };
+}
+
+function sampleTrajectoryAtTime(trajectory, timeSec) {
+  if (!trajectory || trajectory.length === 0) return null;
+  if (timeSec <= trajectory[0].timeSeconds) {
+    return { x: trajectory[0].x, y: trajectory[0].y, upToIndex: 0 };
+  }
+  const lastIdx = trajectory.length - 1;
+  if (timeSec >= trajectory[lastIdx].timeSeconds) {
+    return { x: trajectory[lastIdx].x, y: trajectory[lastIdx].y, upToIndex: lastIdx };
+  }
+
+  for (let i = 0; i < lastIdx; i++) {
+    const a = trajectory[i];
+    const b = trajectory[i + 1];
+    if (timeSec >= a.timeSeconds && timeSec <= b.timeSeconds) {
+      const dt = b.timeSeconds - a.timeSeconds;
+      const ratio = dt > 0.0001 ? (timeSec - a.timeSeconds) / dt : 0;
+      return {
+        x: lerp(a.x, b.x, ratio),
+        y: lerp(a.y, b.y, ratio),
+        upToIndex: i,
+      };
+    }
+  }
+  return { x: trajectory[lastIdx].x, y: trajectory[lastIdx].y, upToIndex: lastIdx };
 }
 
 function createProjector(mapConfig, radarEvents, roundReplays) {
@@ -100,11 +159,11 @@ function createProjector(mapConfig, radarEvents, roundReplays) {
 }
 
 function drawFallbackGrid(ctx, size, mapName) {
-  ctx.fillStyle = '#080e1a';
+  ctx.fillStyle = '#09090C';
   ctx.fillRect(0, 0, size, size);
 
   const step = size / 16;
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 1; i < 16; i++) {
@@ -116,7 +175,7 @@ function drawFallbackGrid(ctx, size, mapName) {
   }
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.12)';
+  ctx.strokeStyle = 'rgba(255, 42, 68, 0.14)';
   ctx.lineWidth = 1.5;
   for (const radiusFactor of [0.18, 0.32, 0.44]) {
     ctx.beginPath();
@@ -124,7 +183,7 @@ function drawFallbackGrid(ctx, size, mapName) {
     ctx.stroke();
   }
 
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.48)';
+  ctx.fillStyle = 'rgba(156, 163, 175, 0.55)';
   ctx.font = '600 18px "JetBrains Mono", monospace';
   ctx.textAlign = 'left';
   ctx.fillText(`TACTICAL GRID · ${(mapName || 'CUSTOM MAP').toUpperCase()}`, 24, 38);
@@ -136,7 +195,6 @@ function getInterpolatedPlayers(frames, timeSeconds) {
   const last = frames[frames.length - 1];
   if (timeSeconds >= last.timeSeconds) return last.players || [];
 
-  // Binary search for frameA <= timeSeconds <= frameB
   let lo = 0;
   let hi = frames.length - 1;
   while (lo + 1 < hi) {
@@ -162,7 +220,6 @@ function getInterpolatedPlayers(frames, timeSeconds) {
   for (const pa of frameA.players || []) {
     const pb = mapB.get(pa.steamId);
     if (!pb) {
-      // Player died between frameA and frameB: keep visible until halfway through the 0.25s slice
       if (alpha < 0.5) interpolated.push(pa);
       continue;
     }
@@ -180,6 +237,73 @@ function getInterpolatedPlayers(frames, timeSeconds) {
   return interpolated;
 }
 
+function drawGrenadeTrajectoryPath(ctx, grenade, project, options) {
+  const { isHighlighted, alpha, lineWidth, drawEndpoints } = options;
+  const pts = (grenade.trajectory || [])
+    .map((p) => project(p.x, p.y))
+    .filter(Boolean);
+
+  if (pts.length < 2) return;
+  const style = getNadeStyle(grenade.type);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+
+  ctx.strokeStyle = style.stroke;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (isHighlighted) {
+    ctx.shadowColor = style.glow;
+    ctx.shadowBlur = 12;
+  } else {
+    ctx.setLineDash([7, 5]);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.shadowBlur = 0;
+
+  // Draw wall bounce markers
+  for (const b of grenade.bounces || []) {
+    const bp = project(b.x, b.y);
+    if (!bp) continue;
+    ctx.beginPath();
+    ctx.arc(bp.x, bp.y, isHighlighted ? 5.5 : 3.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#08080A';
+    ctx.fill();
+    ctx.lineWidth = isHighlighted ? 2.4 : 1.8;
+    ctx.strokeStyle = style.stroke;
+    ctx.stroke();
+  }
+
+  if (drawEndpoints) {
+    // Throw origin circle
+    const startPt = pts[0];
+    ctx.beginPath();
+    ctx.arc(startPt.x, startPt.y, isHighlighted ? 6 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = style.fill;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#08080A';
+    ctx.stroke();
+
+    // Detonation target marker
+    const endPt = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(endPt.x, endPt.y, isHighlighted ? 11 : 6, 0, Math.PI * 2);
+    ctx.strokeStyle = style.stroke;
+    ctx.lineWidth = isHighlighted ? 2.6 : 1.6;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export default function RadarMap({
   mapName,
   targetSteamId,
@@ -188,6 +312,8 @@ export default function RadarMap({
   selectedRound,
   onSelectRound,
   jumpRequest = null,
+  highlightedGrenadeId = null,
+  onClearHighlightedGrenade = null,
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -199,11 +325,12 @@ export default function RadarMap({
 
   const [viewMode, setViewMode] = useState(hasReplayData ? 'replay' : 'overview');
   const [overviewFilter, setOverviewFilter] = useState('all');
+  const [showTrajectories, setShowTrajectories] = useState(true);
+  const [trajectoryFilter, setTrajectoryFilter] = useState('all');
   const [radarImg, setRadarImg] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
-  // Replay playback state
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
@@ -211,13 +338,8 @@ export default function RadarMap({
   const mapKey = useMemo(() => normalizeMapKey(mapName), [mapName]);
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || null;
 
-  // Auto-switch to replay when replay data arrives
   useEffect(() => {
-    if (hasReplayData) {
-      setViewMode('replay');
-    } else {
-      setViewMode('overview');
-    }
+    setViewMode(hasReplayData ? 'replay' : 'overview');
   }, [hasReplayData, mapName]);
 
   const activeRoundReplay = useMemo(() => {
@@ -238,13 +360,11 @@ export default function RadarMap({
     return Math.max(activeRoundReplay.durationSeconds || 0, lastFrameTime, 10);
   }, [activeRoundReplay]);
 
-  // Reset playback clock when round changes
   useEffect(() => {
     setCurrentTime(0);
     setIsPlaying(false);
   }, [activeRoundReplay?.roundNumber]);
 
-  // Handle jump requests (e.g., clicking a grenade in UtilityPanel)
   useEffect(() => {
     if (!jumpRequest) return;
     if (hasReplayData) {
@@ -252,10 +372,9 @@ export default function RadarMap({
     }
     const targetSec = Math.max(0, Math.min(jumpRequest.time ?? 0, maxReplayDuration));
     setCurrentTime(targetSec);
-    setIsPlaying(false);
+    setIsPlaying(Boolean(jumpRequest.autoPlay));
   }, [jumpRequest, hasReplayData, maxReplayDuration]);
 
-  // Load official Valve 1024x1024 PNG radar texture
   useEffect(() => {
     if (!mapConfig) {
       setRadarImg(null);
@@ -277,7 +396,6 @@ export default function RadarMap({
     };
   }, [mapKey, mapConfig]);
 
-  // Playback timer loop
   useEffect(() => {
     if (!isPlaying || viewMode !== 'replay' || !activeRoundReplay) return;
 
@@ -311,7 +429,6 @@ export default function RadarMap({
     [mapConfig, radarEvents, roundReplays]
   );
 
-  // Overview mode filtered markers
   const overviewCounts = useMemo(() => {
     let kills = 0;
     let deaths = 0;
@@ -356,7 +473,6 @@ export default function RadarMap({
     setHoveredIndex(null);
   }, [overviewFilter, viewMode, mapName]);
 
-  // Interpolated live players for Replay mode
   const livePlayers = useMemo(() => {
     if (viewMode !== 'replay' || !activeRoundReplay) return [];
     return getInterpolatedPlayers(activeRoundReplay.frames, currentTime);
@@ -372,12 +488,18 @@ export default function RadarMap({
     return { ct, t };
   }, [livePlayers]);
 
-  const recentKills = useMemo(() => {
-    if (!activeRoundReplay?.kills) return [];
-    return activeRoundReplay.kills.filter((k) => k.timeSeconds <= currentTime);
-  }, [activeRoundReplay, currentTime]);
+  const highlightedGrenade = useMemo(() => {
+    if (!highlightedGrenadeId || !activeRoundReplay?.grenades) return null;
+    return activeRoundReplay.grenades.find((g) => g.id === highlightedGrenadeId) || null;
+  }, [highlightedGrenadeId, activeRoundReplay]);
 
-  // Main Canvas Renderer (both Replay & Overview modes)
+  const matchesTrajectoryFilter = (g) => {
+    if (trajectoryFilter === 'all') return true;
+    if (trajectoryFilter === 'mine') return Boolean(g.isTargetPlayer);
+    return g.type === trajectoryFilter;
+  };
+
+  // Main Canvas Renderer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -389,21 +511,99 @@ export default function RadarMap({
 
       if (radarImg) {
         ctx.drawImage(radarImg, 0, 0, RADAR_SIZE, RADAR_SIZE);
-        // Subtle dark vignette overlay so player icons & utility pop cleanly
-        ctx.fillStyle = 'rgba(6, 10, 18, 0.18)';
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.24)';
         ctx.fillRect(0, 0, RADAR_SIZE, RADAR_SIZE);
       } else {
         drawFallbackGrid(ctx, RADAR_SIZE, mapName);
       }
 
-      // 1. Draw active grenades (Smokes, Molotovs, Flashes, HE)
-      for (const g of activeRoundReplay.grenades || []) {
-        if (currentTime < g.startSeconds || currentTime > g.endSeconds) continue;
+      const grenades = activeRoundReplay.grenades || [];
+
+      // 1. Optional persistent/filtered grenade flight trajectories
+      if (showTrajectories) {
+        for (const g of grenades) {
+          if (g.id === highlightedGrenadeId) continue;
+          if (!matchesTrajectoryFilter(g)) continue;
+          if (!g.trajectory || g.trajectory.length < 2) continue;
+
+          drawGrenadeTrajectoryPath(ctx, g, project, {
+            isHighlighted: false,
+            alpha: 0.45,
+            lineWidth: 2.2,
+            drawEndpoints: true,
+          });
+        }
+      }
+
+      // 2. Active in-flight grenades with luminous trailing tail
+      for (const g of grenades) {
+        const { throwT, det } = getGrenadeTimings(g);
+        if (currentTime < throwT || currentTime > det) continue;
+        if (!g.trajectory || g.trajectory.length < 2) continue;
+
+        const sampled = sampleTrajectoryAtTime(g.trajectory, currentTime);
+        if (!sampled) continue;
+
+        const style = getNadeStyle(g.type);
+        const headPt = project(sampled.x, sampled.y);
+        if (!headPt) continue;
+
+        // Luminous tail from throw start to current projectile position
+        ctx.save();
+        ctx.beginPath();
+        const firstPt = project(g.trajectory[0].x, g.trajectory[0].y);
+        if (firstPt) {
+          ctx.moveTo(firstPt.x, firstPt.y);
+          for (let i = 1; i <= sampled.upToIndex; i++) {
+            const p = project(g.trajectory[i].x, g.trajectory[i].y);
+            if (p) ctx.lineTo(p.x, p.y);
+          }
+          ctx.lineTo(headPt.x, headPt.y);
+          ctx.strokeStyle = style.stroke;
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = style.glow;
+          ctx.shadowBlur = 10;
+          ctx.stroke();
+        }
+
+        // Bounces already hit during flight
+        for (const b of g.bounces || []) {
+          const bp = project(b.x, b.y);
+          if (!bp) continue;
+          ctx.shadowBlur = 0;
+          ctx.beginPath();
+          ctx.arc(bp.x, bp.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#08080A';
+          ctx.fill();
+          ctx.strokeStyle = style.stroke;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Glowing projectile dot in flight
+        ctx.shadowColor = style.glow;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(headPt.x, headPt.y, 6.2, 0, Math.PI * 2);
+        ctx.fillStyle = style.fill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#08080A';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3. Active detonated grenade effects (Smoke, Molotov, Flash, HE)
+      for (const g of grenades) {
+        const { det, endT } = getGrenadeTimings(g);
+        if (currentTime < det || currentTime > endT) continue;
         const pt = project(g.x, g.y);
         if (!pt) continue;
 
-        const age = currentTime - g.startSeconds;
-        const remaining = g.endSeconds - currentTime;
+        const age = currentTime - det;
+        const remaining = endT - currentTime;
 
         if (g.type === 'Smoke') {
           const radius = Math.max(24, 144 / worldScale);
@@ -414,7 +614,7 @@ export default function RadarMap({
           const grad = ctx.createRadialGradient(pt.x, pt.y, radius * 0.15, pt.x, pt.y, radius);
           grad.addColorStop(0, `rgba(226, 232, 240, ${alpha.toFixed(2)})`);
           grad.addColorStop(0.75, `rgba(148, 163, 184, ${(alpha * 0.85).toFixed(2)})`);
-          grad.addColorStop(1, `rgba(148, 163, 184, 0)`);
+          grad.addColorStop(1, 'rgba(148, 163, 184, 0)');
 
           ctx.save();
           ctx.beginPath();
@@ -462,7 +662,6 @@ export default function RadarMap({
           ctx.fillStyle = grad;
           ctx.fill();
 
-          // Starburst rays
           ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.9).toFixed(2)})`;
           ctx.lineWidth = 2;
           for (let r = 0; r < 8; r++) {
@@ -481,16 +680,26 @@ export default function RadarMap({
           ctx.save();
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(239, 68, 68, ${(alpha * 0.35).toFixed(2)})`;
+          ctx.fillStyle = `rgba(255, 42, 68, ${(alpha * 0.38).toFixed(2)})`;
           ctx.fill();
-          ctx.strokeStyle = `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
+          ctx.strokeStyle = `rgba(255, 42, 68, ${alpha.toFixed(2)})`;
           ctx.lineWidth = 3;
           ctx.stroke();
           ctx.restore();
         }
       }
 
-      // 2. Draw kill tracer lines (visible for 2.6s after kill) + dead X markers for earlier kills
+      // 4. Spotlight highlighted grenade from UtilityPanel hover/click
+      if (highlightedGrenade) {
+        drawGrenadeTrajectoryPath(ctx, highlightedGrenade, project, {
+          isHighlighted: true,
+          alpha: 1,
+          lineWidth: 4.2,
+          drawEndpoints: true,
+        });
+      }
+
+      // 5. Kill tracers + ground X markers
       for (const k of activeRoundReplay.kills || []) {
         if (currentTime < k.timeSeconds) continue;
         const age = currentTime - k.timeSeconds;
@@ -498,13 +707,12 @@ export default function RadarMap({
         const aPt = project(k.attackerX, k.attackerY);
 
         if (vPt) {
-          // Subtle persistent death skull/X on ground
           ctx.save();
           const xAlpha = age < 3.0 ? 0.9 : 0.38;
           ctx.strokeStyle =
             k.victimTeam === 'CT'
-              ? `rgba(96, 165, 250, ${xAlpha})`
-              : `rgba(251, 191, 36, ${xAlpha})`;
+              ? `rgba(56, 189, 248, ${xAlpha})`
+              : `rgba(245, 158, 11, ${xAlpha})`;
           ctx.lineWidth = 2.6;
           ctx.beginPath();
           ctx.moveTo(vPt.x - 6, vPt.y - 6);
@@ -528,7 +736,7 @@ export default function RadarMap({
             k.attackerSteamId === targetSteamId
               ? `rgba(34, 197, 94, ${lineAlpha.toFixed(2)})`
               : k.victimSteamId === targetSteamId
-                ? `rgba(239, 68, 68, ${lineAlpha.toFixed(2)})`
+                ? `rgba(255, 42, 68, ${lineAlpha.toFixed(2)})`
                 : `rgba(248, 250, 252, ${(lineAlpha * 0.7).toFixed(2)})`;
           ctx.lineWidth = isTargetAction ? 3.2 : 2;
           ctx.setLineDash(isTargetAction ? [] : [6, 5]);
@@ -537,51 +745,49 @@ export default function RadarMap({
         }
       }
 
-      // 3. Draw all alive players + view direction cones + HP + flashed halo
+      // 6. All alive players + view direction cones + HP + flashed ring
       for (const p of livePlayers) {
         const pt = project(p.x, p.y);
         if (!pt) continue;
 
         const isTarget = p.steamId === targetSteamId;
         const isCT = p.team === 'CT';
-        const baseColor = isCT ? '#38bdf8' : '#f59e0b';
+        const baseColor = isCT ? '#38BDF8' : '#F59E0B';
         const coneColor = isCT ? 'rgba(56, 189, 248, 0.24)' : 'rgba(245, 158, 11, 0.24)';
         const canvasAngle = (-p.yaw * Math.PI) / 180;
 
-        // FOV view cone
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
         ctx.arc(pt.x, pt.y, isTarget ? 40 : 32, canvasAngle - 0.36, canvasAngle + 0.36);
         ctx.closePath();
-        ctx.fillStyle = isTarget ? 'rgba(34, 211, 238, 0.32)' : coneColor;
+        ctx.fillStyle = isTarget ? 'rgba(255, 42, 68, 0.3)' : coneColor;
         ctx.fill();
         ctx.restore();
 
-        // Target player highlight halo
         if (isTarget) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, 16, 0, Math.PI * 2);
-          ctx.strokeStyle = '#22d3ee';
-          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#FF2A44';
+          ctx.lineWidth = 3.2;
+          ctx.shadowColor = 'rgba(255, 42, 68, 0.85)';
+          ctx.shadowBlur = 10;
           ctx.stroke();
           ctx.restore();
         }
 
-        // Flashed white ring
         if (p.isFlashed) {
           ctx.save();
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 19, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.arc(pt.x, pt.y, 19.5, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
           ctx.lineWidth = 2.5;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.restore();
         }
 
-        // Player dot
         const r = isTarget ? 10.5 : 9;
         ctx.save();
         ctx.beginPath();
@@ -589,39 +795,36 @@ export default function RadarMap({
         ctx.fillStyle = baseColor;
         ctx.fill();
         ctx.lineWidth = 2.4;
-        ctx.strokeStyle = isTarget ? '#ffffff' : '#070b14';
+        ctx.strokeStyle = isTarget ? '#FFFFFF' : '#08080A';
         ctx.stroke();
 
-        // Facing pointer tip
         const tipX = pt.x + Math.cos(canvasAngle) * (r + 5);
         const tipY = pt.y + Math.sin(canvasAngle) * (r + 5);
         ctx.beginPath();
         ctx.moveTo(pt.x + Math.cos(canvasAngle) * (r - 2), pt.y + Math.sin(canvasAngle) * (r - 2));
         ctx.lineTo(tipX, tipY);
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 2.4;
         ctx.stroke();
 
-        // Mini HP bar under dot
         const barW = 24;
         const barH = 3.5;
         const barX = pt.x - barW / 2;
         const barY = pt.y + r + 5;
         const hpRatio = Math.max(0, Math.min(1, (p.hp || 0) / 100));
-        ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.88)';
         ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-        ctx.fillStyle = hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444';
+        ctx.fillStyle = hpRatio > 0.5 ? '#22C55E' : hpRatio > 0.25 ? '#F59E0B' : '#FF2A44';
         ctx.fillRect(barX, barY, barW * hpRatio, barH);
 
-        // Short player label
         const label = p.name.length > 11 ? `${p.name.slice(0, 10)}…` : p.name;
         ctx.font = isTarget
           ? '700 13px "Inter", sans-serif'
           : '600 11.5px "Inter", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.9)';
         ctx.fillText(label, pt.x + 1, barY + 16);
-        ctx.fillStyle = isTarget ? '#67e8f9' : '#f1f5f9';
+        ctx.fillStyle = isTarget ? '#FDA4AF' : '#F8FAFC';
         ctx.fillText(label, pt.x, barY + 15);
         ctx.restore();
       }
@@ -629,7 +832,7 @@ export default function RadarMap({
       return;
     }
 
-    // Overview mode (All Match Duels)
+    // Overview Mode
     const hasEarlyDeaths = projectedOverviewMarkers.some(
       (m) => !m.event.isPlayerKill && m.event.isEarlyDeath
     );
@@ -642,7 +845,7 @@ export default function RadarMap({
 
       if (radarImg) {
         ctx.drawImage(radarImg, 0, 0, RADAR_SIZE, RADAR_SIZE);
-        ctx.fillStyle = 'rgba(6, 10, 18, 0.22)';
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.26)';
         ctx.fillRect(0, 0, RADAR_SIZE, RADAR_SIZE);
       } else {
         drawFallbackGrid(ctx, RADAR_SIZE, mapName);
@@ -658,7 +861,7 @@ export default function RadarMap({
           ctx.lineTo(victimPt.x, victimPt.y);
           ctx.strokeStyle = event.isPlayerKill
             ? 'rgba(34, 197, 94, 0.95)'
-            : 'rgba(239, 68, 68, 0.95)';
+            : 'rgba(255, 42, 68, 0.95)';
           ctx.lineWidth = 3.2;
           ctx.setLineDash([10, 6]);
           ctx.stroke();
@@ -669,10 +872,10 @@ export default function RadarMap({
           ctx.arc(secondary.x, secondary.y, 7.5, 0, Math.PI * 2);
           ctx.fillStyle = event.isPlayerKill
             ? 'rgba(34, 197, 94, 0.25)'
-            : 'rgba(239, 68, 68, 0.25)';
+            : 'rgba(255, 42, 68, 0.25)';
           ctx.fill();
           ctx.lineWidth = 2.5;
-          ctx.strokeStyle = event.isPlayerKill ? '#4ade80' : '#f87171';
+          ctx.strokeStyle = event.isPlayerKill ? '#4ADE80' : '#FF2A44';
           ctx.stroke();
 
           ctx.beginPath();
@@ -695,7 +898,7 @@ export default function RadarMap({
           const haloRadius = 15 + pulse * 13;
           ctx.beginPath();
           ctx.arc(x, y, haloRadius, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(255, 59, 92, ${(0.75 - pulse * 0.55).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(255, 42, 68, ${(0.8 - pulse * 0.58).toFixed(2)})`;
           ctx.lineWidth = 3;
           ctx.stroke();
         }
@@ -703,28 +906,28 @@ export default function RadarMap({
         if (isHovered) {
           ctx.beginPath();
           ctx.arc(x, y, 18, 0, Math.PI * 2);
-          ctx.fillStyle = isKill ? 'rgba(34, 197, 94, 0.25)' : 'rgba(239, 68, 68, 0.28)';
+          ctx.fillStyle = isKill ? 'rgba(34, 197, 94, 0.25)' : 'rgba(255, 42, 68, 0.28)';
           ctx.fill();
         }
 
         const radius = isHovered ? 11.5 : isEarly ? 10 : 8.5;
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = isKill ? '#22c55e' : isEarly ? '#ff3b5c' : '#ef4444';
+        ctx.fillStyle = isKill ? '#22C55E' : isEarly ? '#FF2A44' : '#E11D48';
         ctx.fill();
         ctx.lineWidth = isHovered ? 3 : 2.2;
-        ctx.strokeStyle = isHovered ? '#ffffff' : '#070b14';
+        ctx.strokeStyle = isHovered ? '#FFFFFF' : '#08080A';
         ctx.stroke();
 
         if (event.isHeadshot && isKill) {
           ctx.beginPath();
           ctx.arc(x, y, 3, 0, Math.PI * 2);
-          ctx.fillStyle = '#fef08a';
+          ctx.fillStyle = '#FEF08A';
           ctx.fill();
         } else if (isEarly) {
           ctx.beginPath();
           ctx.arc(x, y, 3, 0, Math.PI * 2);
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = '#FFFFFF';
           ctx.fill();
         }
       });
@@ -748,6 +951,10 @@ export default function RadarMap({
     project,
     worldScale,
     targetSteamId,
+    showTrajectories,
+    trajectoryFilter,
+    highlightedGrenadeId,
+    highlightedGrenade,
     projectedOverviewMarkers,
     hoveredIndex,
   ]);
@@ -823,6 +1030,37 @@ export default function RadarMap({
 
   const timelineMax = Math.max(maxReplayDuration, 10);
 
+  const highlightedSummaryText = useMemo(() => {
+    if (!highlightedGrenade) return null;
+    const { throwT, det } = getGrenadeTimings(highlightedGrenade);
+    const flashedCount = highlightedGrenade.flashedEnemies?.length || 0;
+    const totalBlind = (highlightedGrenade.flashedEnemies || []).reduce(
+      (acc, f) => acc + (f.duration || 0),
+      0
+    );
+    let effect = '';
+    if (highlightedGrenade.type === 'Flash') {
+      effect =
+        flashedCount > 0
+          ? `Засліпила ${flashedCount} (${totalBlind.toFixed(1)}с)`
+          : '0 засліплених';
+    } else if (highlightedGrenade.type === 'HE' || highlightedGrenade.type === 'Molotov') {
+      effect =
+        highlightedGrenade.damage > 0
+          ? `-${highlightedGrenade.damage} HP урону`
+          : '0 урону';
+    } else {
+      effect = `Дим ${Math.max(1, (highlightedGrenade.endTimeSeconds ?? highlightedGrenade.endSeconds) - det).toFixed(0)}с`;
+    }
+
+    return {
+      throwClock: formatClock(throwT),
+      detClock: formatClock(det),
+      bounces: highlightedGrenade.bounces?.length || 0,
+      effect,
+    };
+  }, [highlightedGrenade]);
+
   return (
     <section className="panel radar-panel">
       <div className="panel-header radar-header">
@@ -831,13 +1069,13 @@ export default function RadarMap({
             <h3 className="panel-title">
               {viewMode === 'replay' ? '2D-реплей раунду (Refrag View)' : 'Загальна карта дуелей матчу'}
             </h3>
-            <span className="pill pill-muted mono">
+            <span className="pill pill-crimson mono">
               {mapConfig ? `${mapConfig.label} (${mapKey})` : mapName || 'Unknown'}
             </span>
           </div>
           <p className="panel-subtitle">
             {viewMode === 'replay'
-              ? 'Пораундове відтворення траєкторій усіх 10 гравців, напрямків погляду, димів, моліків, флешок і кілів.'
+              ? 'Траєкторії всіх 10 гравців, реальні дуги польоту гранат із відскоками, дими, моліки, флешки та кіли.'
               : 'Наведіть на точку, щоб побачити вектор пострілу, раунд, час та зброю. Пульсуючі червоні точки — ранні смерті <25с.'}
           </p>
         </div>
@@ -849,7 +1087,6 @@ export default function RadarMap({
               className={`mode-btn ${viewMode === 'replay' ? 'active' : ''}`}
               onClick={() => setViewMode('replay')}
               disabled={!hasReplayData}
-              title={!hasReplayData ? 'Для цього звіту немає записаних кадрів реплею' : ''}
             >
               ▶ 2D-реплей раунду
             </button>
@@ -861,67 +1098,95 @@ export default function RadarMap({
                 setViewMode('overview');
               }}
             >
-              ◎ Загальна карта дуелей
+              ◎ Карта дуелей
             </button>
           </div>
         </div>
       </div>
 
       {viewMode === 'replay' && activeRoundReplay ? (
-        <div className="replay-round-bar">
-          <div className="round-nav-group">
-            <button
-              type="button"
-              className="btn-icon-sq"
-              onClick={handlePrevRound}
-              disabled={roundIndex <= 0}
-              aria-label="Попередній раунд"
-            >
-              ◀
-            </button>
-            <select
-              className="round-select mono"
-              value={activeRoundReplay.roundNumber}
-              onChange={(e) => onSelectRound?.(Number(e.target.value))}
-              aria-label="Вибір раунду для 2D-реплею"
-            >
-              {roundReplays.map((r) => (
-                <option key={r.roundNumber} value={r.roundNumber}>
-                  Раунд {r.roundNumber} · {r.playerSide} ·{' '}
-                  {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
-                  {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат)
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn-icon-sq"
-              onClick={handleNextRound}
-              disabled={roundIndex < 0 || roundIndex >= roundReplays.length - 1}
-              aria-label="Наступний раунд"
-            >
-              ▶
-            </button>
+        <>
+          <div className="replay-round-bar">
+            <div className="round-nav-group">
+              <button
+                type="button"
+                className="btn-icon-sq"
+                onClick={handlePrevRound}
+                disabled={roundIndex <= 0}
+                aria-label="Попередній раунд"
+              >
+                ◀
+              </button>
+              <select
+                className="round-select mono"
+                value={activeRoundReplay.roundNumber}
+                onChange={(e) => onSelectRound?.(Number(e.target.value))}
+                aria-label="Вибір раунду для 2D-реплею"
+              >
+                {roundReplays.map((r) => (
+                  <option key={r.roundNumber} value={r.roundNumber}>
+                    Раунд {r.roundNumber} · {r.playerSide} ·{' '}
+                    {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
+                    {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-icon-sq"
+                onClick={handleNextRound}
+                disabled={roundIndex < 0 || roundIndex >= roundReplays.length - 1}
+                aria-label="Наступний раунд"
+              >
+                ▶
+              </button>
+            </div>
+
+            <div className="replay-round-badges mono">
+              <span className={`side-tag side-${(activeRoundReplay.playerSide || '').toLowerCase()}`}>
+                ВИ: {activeRoundReplay.playerSide}
+              </span>
+              <span
+                className={`result-badge ${
+                  activeRoundReplay.result === 'Win' ? 'win' : 'loss'
+                }`}
+              >
+                {activeRoundReplay.result === 'Win' ? 'Перемога' : 'Поразка'}
+              </span>
+              <span className="alive-counter">
+                <span className="ct-txt">CT {aliveCounts.ct}</span>
+                <span className="muted">vs</span>
+                <span className="t-txt">{aliveCounts.t} T</span>
+              </span>
+            </div>
           </div>
 
-          <div className="replay-round-badges mono">
-            <span className={`side-tag side-${(activeRoundReplay.playerSide || '').toLowerCase()}`}>
-              ВИ: {activeRoundReplay.playerSide}
-            </span>
-            <span
-              className={`result-badge ${
-                activeRoundReplay.result === 'Win' ? 'win' : 'loss'
-              }`}
-            >
-              {activeRoundReplay.result === 'Win' ? 'Перемога' : 'Поразка'}
-            </span>
-            <span className="alive-counter">
-              <span className="ct-txt">CT {aliveCounts.ct}</span>
-              <span className="muted">vs</span>
-              <span className="t-txt">{aliveCounts.t} T</span>
-            </span>
+          <div className="trajectory-toolbar">
+            <label className="traj-toggle">
+              <input
+                type="checkbox"
+                checked={showTrajectories}
+                onChange={(e) => setShowTrajectories(e.target.checked)}
+              />
+              <span>Траєкторії гранат</span>
+            </label>
+
+            {showTrajectories && (
+              <div className="traj-filter-pills" role="group" aria-label="Фільтр траєкторій гранат">
+                {TRAJECTORY_FILTERS.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    className={`traj-pill ${trajectoryFilter === f.key ? 'active' : ''}`}
+                    onClick={() => setTrajectoryFilter(f.key)}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
+        </>
       ) : (
         <div className="overview-filter-bar">
           <div className="filter-tabs" role="tablist" aria-label="Фільтри дуелей">
@@ -972,6 +1237,36 @@ export default function RadarMap({
             {viewMode === 'replay' && activeRoundReplay && (
               <div className="radar-hud-clock mono">
                 {formatClock(currentTime)}
+              </div>
+            )}
+
+            {viewMode === 'replay' && highlightedGrenade && highlightedSummaryText && (
+              <div className="radar-nade-banner">
+                <div className="radar-nade-banner-top">
+                  <span className={`grenade-badge nade-${highlightedGrenade.type.toLowerCase()}`}>
+                    {highlightedGrenade.type}
+                  </span>
+                  <strong className="radar-nade-thrower">{highlightedGrenade.throwerName}</strong>
+                  <span className="mono muted">
+                    {highlightedSummaryText.throwClock} → {highlightedSummaryText.detClock}
+                  </span>
+                  {onClearHighlightedGrenade && (
+                    <button
+                      type="button"
+                      className="radar-nade-close"
+                      onClick={onClearHighlightedGrenade}
+                      aria-label="Скинути підсвічування гранати"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <div className="radar-nade-banner-sub mono">
+                  <span>{highlightedSummaryText.effect}</span>
+                  {highlightedSummaryText.bounces > 0 && (
+                    <span>· Відскоків: {highlightedSummaryText.bounces}</span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1098,13 +1393,14 @@ export default function RadarMap({
                     );
                   })}
                   {(activeRoundReplay.grenades || []).map((g, idx) => {
-                    const pct = Math.min(100, Math.max(0, (g.startSeconds / timelineMax) * 100));
+                    const { det } = getGrenadeTimings(g);
+                    const pct = Math.min(100, Math.max(0, (det / timelineMax) * 100));
                     return (
                       <span
                         key={`g-${idx}`}
                         className={`scrubber-nade nade-dot-${(g.type || '').toLowerCase()}`}
                         style={{ left: `${pct}%` }}
-                        title={`${formatClock(g.startSeconds)} · ${g.type} (${g.throwerName})`}
+                        title={`${formatClock(det)} · ${g.type} (${g.throwerName})`}
                       />
                     );
                   })}
@@ -1114,7 +1410,7 @@ export default function RadarMap({
                   type="range"
                   min={0}
                   max={timelineMax}
-                  step={0.1}
+                  step={0.05}
                   value={Math.min(currentTime, timelineMax)}
                   onChange={(e) => {
                     setIsPlaying(false);
@@ -1140,31 +1436,31 @@ export default function RadarMap({
           {viewMode === 'replay' && activeRoundReplay ? (
             <>
               <div className="radar-legend-card">
-                <h4 className="radar-side-title">Позначення 2D-реплею</h4>
+                <h4 className="radar-side-title">Позначення та траєкторії</h4>
                 <ul className="radar-legend-list">
                   <li>
                     <span className="r-dot ct-dot" />
-                    <span>Гравці CT (сині) та напрямок погляду</span>
-                  </li>
-                  <li>
-                    <span className="r-dot t-dot" />
-                    <span>Гравці T (помаранчево-жовті)</span>
+                    <span>Гравці CT (сині) · T (помаранчеві)</span>
                   </li>
                   <li>
                     <span className="r-dot target-dot" />
-                    <span>Цільовий гравець (яскраве бірюзове кільце)</span>
+                    <span>Цільовий гравець (червоне кільце)</span>
                   </li>
                   <li>
-                    <span className="r-dot smoke-dot" />
-                    <span>Дим (Smoke) · 20с</span>
+                    <span className="r-line line-smoke" />
+                    <span>Траєкторія Smoke (сірий/білий)</span>
                   </li>
                   <li>
-                    <span className="r-dot molotov-dot" />
-                    <span>Вогонь (Molotov / Incendiary)</span>
+                    <span className="r-line line-flash" />
+                    <span>Траєкторія Flash (жовтий)</span>
                   </li>
                   <li>
-                    <span className="r-dot flash-dot" />
-                    <span>Флешка (Flash) та білий ореол сліпоти</span>
+                    <span className="r-line line-molotov" />
+                    <span>Траєкторія Molotov (помаранчевий)</span>
+                  </li>
+                  <li>
+                    <span className="r-line line-he" />
+                    <span>Траєкторія HE (червоний) · ○ відскоки</span>
                   </li>
                 </ul>
               </div>
@@ -1233,7 +1529,7 @@ export default function RadarMap({
                     <span>Рання смерть (&lt;25с, пульсуючий контур)</span>
                   </li>
                   <li>
-                    <span className="r-line" />
+                    <span className="r-line line-he" />
                     <span>Вектор пострілу при наведенні на точку</span>
                   </li>
                 </ul>
