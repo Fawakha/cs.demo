@@ -1,0 +1,198 @@
+import React, { useState } from 'react';
+import { analyzeDemo } from './api/demoApi.js';
+import { MOCK_DEMO_ANALYSIS } from './data/mockDemoData.js';
+import AnalysisForm from './components/AnalysisForm.jsx';
+import MetricCards from './components/MetricCards.jsx';
+import TopWeapons from './components/TopWeapons.jsx';
+import RadarMap from './components/RadarMap.jsx';
+import RoundsTimeline from './components/RoundsTimeline.jsx';
+
+export default function App() {
+  const [analysis, setAnalysis] = useState(null);
+  const [isMockMode, setIsMockMode] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [error, setError] = useState('');
+
+  const handleAnalyze = async ({ demoFile, steamId }) => {
+    setIsLoading(true);
+    setError('');
+    setUploadProgress({
+      phase: 'uploading',
+      percent: 0,
+      loaded: 0,
+      total: demoFile.size,
+    });
+
+    try {
+      const result = await analyzeDemo({
+        demoFile,
+        steamId,
+        onProgress: (progress) => setUploadProgress(progress),
+      });
+      setAnalysis(result);
+      setIsMockMode(false);
+    } catch (err) {
+      setError(
+        err?.message ||
+          'Не вдалося проаналізувати демку. Переконайтеся, що сервер запущений і .dem файл коректний.'
+      );
+    } finally {
+      setIsLoading(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const handleLoadMock = () => {
+    setError('');
+    setAnalysis(MOCK_DEMO_ANALYSIS);
+    setIsMockMode(true);
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <span className="pulse-bar b1" />
+              <span className="pulse-bar b2" />
+              <span className="pulse-bar b3" />
+            </div>
+            <div>
+              <h1 className="brand-title">
+                CS2<span className="brand-accent">DemoPulse</span>
+              </h1>
+              <p className="brand-tagline">Локальна кіберспортивна аналітика .dem файлів</p>
+            </div>
+          </div>
+
+          <div className="topbar-status mono">
+            <span className="status-dot" />
+            <span>LOCAL PARSER ENGINE · CS2</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="main-content">
+        <AnalysisForm
+          onAnalyze={handleAnalyze}
+          onLoadMock={handleLoadMock}
+          isLoading={isLoading}
+          uploadProgress={uploadProgress}
+          isMockMode={isMockMode}
+          mockPlayers={isMockMode ? MOCK_DEMO_ANALYSIS.players : null}
+          mockMapName={isMockMode ? MOCK_DEMO_ANALYSIS.mapName : null}
+        />
+
+        {error && (
+          <div className="alert alert-error" role="alert">
+            <strong>Помилка аналізу:</strong> {error}
+          </div>
+        )}
+
+        {isLoading && (
+          <section className="panel loading-panel">
+            <div className="loading-pulse" />
+            <h3>
+              {uploadProgress?.phase === 'parsing'
+                ? 'Читаємо тіки та ігрові події CS2...'
+                : `Завантажуємо .dem файл (${uploadProgress?.percent ?? 0}%)...`}
+            </h3>
+            <p className="panel-subtitle">
+              Великі .dem файли (150–500 МБ) зазвичай передаються локально за 1–3 секунди та парсяться за кілька секунд.
+            </p>
+          </section>
+        )}
+
+        {!isLoading && analysis && (
+          <div className="dashboard-stack">
+            <MetricCards data={analysis} isMockMode={isMockMode} />
+
+            <div className="dashboard-grid">
+              <TopWeapons weapons={analysis.topWeapons} />
+              <section className="panel insights-panel">
+                <div className="panel-header compact">
+                  <div>
+                    <h3 className="panel-title">Пульс таймінгів</h3>
+                    <p className="panel-subtitle">Швидка діагностика позиціонування та перших дуелей</p>
+                  </div>
+                </div>
+
+                <div className="insight-list">
+                  <div className="insight-item">
+                    <span className="insight-label">Середній час смерті</span>
+                    <span className="insight-value mono">
+                      {analysis.summary.avgDeathTimeSeconds !== null &&
+                      analysis.summary.avgDeathTimeSeconds !== undefined
+                        ? `${analysis.summary.avgDeathTimeSeconds.toFixed(1)}с`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="insight-item">
+                    <span className="insight-label">Ранні смерті (&lt;25с)</span>
+                    <span
+                      className={`insight-value mono ${
+                        analysis.summary.earlyDeathsCount > 0 ? 'text-danger' : 'text-good'
+                      }`}
+                    >
+                      {analysis.summary.earlyDeathsCount} / {analysis.summary.deaths} смертей
+                    </span>
+                  </div>
+                  <div className="insight-item">
+                    <span className="insight-label">Баланс Open Duels</span>
+                    <span className="insight-value mono">
+                      <span className="text-good">+{analysis.summary.openKills}</span> /{' '}
+                      <span className="text-danger">-{analysis.summary.openDeaths}</span>
+                    </span>
+                  </div>
+                  <div className="insight-item">
+                    <span className="insight-label">Файл демки</span>
+                    <span className="insight-file mono" title={analysis.filePath}>
+                      {analysis.filePath.split(/[\\/]/).pop()}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <RadarMap
+              mapName={analysis.mapName}
+              radarEvents={analysis.radarEvents || []}
+            />
+
+            <RoundsTimeline rounds={analysis.rounds} />
+          </div>
+        )}
+
+        {!isLoading && !analysis && (
+          <section className="panel onboarding-panel">
+            <div className="onboarding-grid">
+              <div className="onboarding-card">
+                <span className="step-num mono">01</span>
+                <h4>Перетягніть .dem файл</h4>
+                <p>
+                  Оберіть або перетягніть скачаний реплей CS2 до 1 ГБ прямо у браузер — файл обробляється локально та автоматично очищується.
+                </p>
+              </div>
+              <div className="onboarding-card">
+                <span className="step-num mono">02</span>
+                <h4>Введіть SteamID64</h4>
+                <p>
+                  Ваш 17-значний SteamID64 автоматично зберігається у браузері для миттєвого аналізу наступних матчів.
+                </p>
+              </div>
+              <div className="onboarding-card">
+                <span className="step-num mono">03</span>
+                <h4>Знаходьте помилки таймінгу</h4>
+                <p>
+                  Перевіряйте Open Duels, ADR та ранні смерті до 25-ї секунди після freeze time на інтерактивному таймлайні.
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

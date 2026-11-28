@@ -1,0 +1,71 @@
+name: Release CS2DemoPulse
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows x64 Single-File EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install frontend dependencies and build SPA
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish self-contained single-file executable
+        working-directory: backend
+        run: |
+          dotnet publish CS2DemoPulse.Api.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeAllContentForSelfExtract=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o ../release-output
+
+      - name: Rename binary to CS2DemoPulse.exe
+        shell: pwsh
+        run: |
+          Move-Item -Path "release-output/CS2DemoPulse.Api.exe" -Destination "release-output/CS2DemoPulse.exe" -Force
+          Get-Item "release-output/CS2DemoPulse.exe" | Select-Object Name, Length
+
+      - name: Create GitHub Release and attach CS2DemoPulse.exe
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          generate_release_notes: true
+          body: |
+            ## CS2DemoPulse — Автономний реліз для Windows (x64)
+
+            Не потребує встановлення `.NET` чи `Node.js` — усі файли інтерфейсу вшиті безпосередньо в один виконуваний файл.
+
+            ### Як запустити
+            1. Завантажте **`CS2DemoPulse.exe`** із секції **Assets** нижче.
+            2. Запустіть `CS2DemoPulse.exe` — браузер автоматично відкриється на `http://localhost:5055`.
+            3. Перетягніть `.dem` файл матчу CS2, оберіть свій нік зі списку та переглядайте аналітику й 2D-радар дуелей.
+          files: |
+            release-output/CS2DemoPulse.exe

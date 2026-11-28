@@ -1,0 +1,13 @@
+services:
+  cs2demopulse:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cs2demopulse
+    ports:
+      - "5055:5055"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:5055
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    restart: unless-stopped

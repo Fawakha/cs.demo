@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M 64 0 L 0 0 0 64" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.5"/>
+    </pattern>
+  </defs>
+  <rect width="1024" height="1024" fill="#080e1a"/>
+  <rect width="1024" height="1024" fill="url(#grid)"/>
+
+  <!-- Playable layout: de_ancient (pos_x=-2953, pos_y=2164, scale=5.0) -->
+  <g fill="#152238" stroke="#2d456b" stroke-width="4" stroke-linejoin="round">
+    <!-- T Spawn -->
+    <polygon points="395,795 620,795 620,925 395,925"/>
+    <!-- Mid & Red Room -->
+    <polygon points="420,340 595,340 595,795 420,795"/>
+    <!-- CT Spawn -->
+    <polygon points="390,115 620,115 620,275 390,275"/>
+    <!-- Donut -->
+    <polygon points="270,335 420,335 420,485 270,485"/>
+    <!-- Bombsite A & A Main -->
+    <polygon points="135,165 365,165 365,425 255,425 255,755 155,755 155,425 135,425"/>
+    <!-- Cave / Cheetah -->
+    <polygon points="595,435 745,435 745,595 595,595"/>
+    <!-- Bombsite B & B Ramp -->
+    <polygon points="655,260 885,260 885,785 620,785 620,695 765,695 765,535 655,535"/>
+  </g>
+
+  <rect x="165" y="195" width="165" height="175" rx="10" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="8 6"/>
+  <rect x="695" y="295" width="160" height="185" rx="10" fill="rgba(34,211,238,0.12)" stroke="#22d3ee" stroke-width="2" stroke-dasharray="8 6"/>
+
+  <g font-family="Inter, Segoe UI, sans-serif" font-weight="700" text-anchor="middle" opacity="0.72">
+    <text x="248" y="295" fill="#fbbf24" font-size="38">A</text>
+    <text x="775" y="398" fill="#22d3ee" font-size="38">B</text>
+    <g fill="#64748b" font-size="16" letter-spacing="1.2">
+      <text x="508" y="865">T SPAWN</text>
+      <text x="505" y="195">CT SPAWN</text>
+      <text x="508" y="545">MID</text>
+      <text x="345" y="420">DONUT</text>
+      <text x="670" y="520">CAVE</text>
+      <text x="205" y="610">A MAIN</text>
+      <text x="820" y="645">B RAMP</text>
+    </g>
+  </g>
+</svg>
