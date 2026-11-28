@@ -27,6 +27,7 @@ public sealed class DemoAnalysisResponse
     public List<WeaponStat> TopWeapons { get; set; } = new();
     public List<RoundBreakdown> Rounds { get; set; } = new();
     public List<RadarEvent> RadarEvents { get; set; } = new();
+    public List<RoundReplayData> RoundReplays { get; set; } = new();
 }
 
 public sealed class RadarEvent
@@ -61,6 +62,10 @@ public sealed class PlayerSummaryStats
     public double OpenDuelsWinrate { get; set; }
     public int EarlyDeathsCount { get; set; }
     public double? AvgDeathTimeSeconds { get; set; }
+    public int EnemiesFlashed { get; set; }
+    public int FlashAssists { get; set; }
+    public int UtilityDamage { get; set; }
+    public int TradeKills { get; set; }
 }
 
 public sealed class WeaponStat
@@ -102,4 +107,77 @@ public sealed class RoundEventItem
     public bool Headshot { get; set; }
     public bool IsOpening { get; set; }
     public string? Opponent { get; set; }
+}
+
+public sealed class RoundReplayData
+{
+    public int RoundNumber { get; set; }
+    public double DurationSeconds { get; set; }
+    public string PlayerSide { get; set; } = "Unknown";
+    public string Result { get; set; } = "Unknown";
+    public string WinnerSide { get; set; } = "Unknown";
+    public List<ReplayFrame> Frames { get; set; } = new();
+    public List<RoundGrenadeEvent> Grenades { get; set; } = new();
+    public List<RoundReplayKill> Kills { get; set; } = new();
+}
+
+public sealed class ReplayFrame
+{
+    public double TimeSeconds { get; set; }
+    public List<ReplayPlayerState> Players { get; set; } = new();
+}
+
+public sealed class ReplayPlayerState
+{
+    public string SteamId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Team { get; set; } = "Unknown";
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Yaw { get; set; }
+    public int Hp { get; set; }
+    public bool IsAlive { get; set; }
+    public string ActiveWeapon { get; set; } = string.Empty;
+    public bool IsFlashed { get; set; }
+}
+
+public sealed class RoundGrenadeEvent
+{
+    public string Type { get; set; } = string.Empty; // Smoke, Molotov, Flash, HE
+    public float X { get; set; }
+    public float Y { get; set; }
+    public double StartSeconds { get; set; }
+    public double EndSeconds { get; set; }
+    public string ThrowerSteamId { get; set; } = string.Empty;
+    public string ThrowerName { get; set; } = string.Empty;
+    public string ThrowerTeam { get; set; } = "Unknown";
+    public bool IsTargetPlayer { get; set; }
+    public int Damage { get; set; }
+    public List<FlashedEnemyInfo> FlashedEnemies { get; set; } = new();
+}
+
+public sealed class FlashedEnemyInfo
+{
+    public string SteamId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public double Duration { get; set; }
+}
+
+public sealed class RoundReplayKill
+{
+    public double TimeSeconds { get; set; }
+    public string AttackerSteamId { get; set; } = string.Empty;
+    public string AttackerName { get; set; } = string.Empty;
+    public string AttackerTeam { get; set; } = "Unknown";
+    public float? AttackerX { get; set; }
+    public float? AttackerY { get; set; }
+    public string VictimSteamId { get; set; } = string.Empty;
+    public string VictimName { get; set; } = string.Empty;
+    public string VictimTeam { get; set; } = "Unknown";
+    public float? VictimX { get; set; }
+    public float? VictimY { get; set; }
+    public string Weapon { get; set; } = string.Empty;
+    public bool IsHeadshot { get; set; }
+    public bool IsTrade { get; set; }
+    public bool IsFlashAssisted { get; set; }
 }

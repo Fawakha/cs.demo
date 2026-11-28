@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { analyzeDemo } from './api/demoApi.js';
 import { MOCK_DEMO_ANALYSIS } from './data/mockDemoData.js';
 import AnalysisForm from './components/AnalysisForm.jsx';
 import MetricCards from './components/MetricCards.jsx';
 import TopWeapons from './components/TopWeapons.jsx';
 import RadarMap from './components/RadarMap.jsx';
+import UtilityPanel from './components/UtilityPanel.jsx';
 import RoundsTimeline from './components/RoundsTimeline.jsx';
 
 export default function App() {
@@ -13,6 +14,14 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [error, setError] = useState('');
+  const [selectedRound, setSelectedRound] = useState(null);
+  const [jumpRequest, setJumpRequest] = useState(null);
+
+  const pickDefaultRound = (data) => {
+    const replays = data?.roundReplays || [];
+    const firstWithFrames = replays.find((r) => r.frames && r.frames.length > 0);
+    return firstWithFrames?.roundNumber ?? replays[0]?.roundNumber ?? 1;
+  };
 
   const handleAnalyze = async ({ demoFile, steamId }) => {
     setIsLoading(true);
@@ -31,6 +40,8 @@ export default function App() {
         onProgress: (progress) => setUploadProgress(progress),
       });
       setAnalysis(result);
+      setSelectedRound(pickDefaultRound(result));
+      setJumpRequest(null);
       setIsMockMode(false);
     } catch (err) {
       setError(
@@ -46,7 +57,23 @@ export default function App() {
   const handleLoadMock = () => {
     setError('');
     setAnalysis(MOCK_DEMO_ANALYSIS);
+    setSelectedRound(pickDefaultRound(MOCK_DEMO_ANALYSIS));
+    setJumpRequest(null);
     setIsMockMode(true);
+  };
+
+  const selectedRoundReplay = useMemo(() => {
+    const replays = analysis?.roundReplays || [];
+    if (replays.length === 0) return null;
+    return (
+      replays.find((r) => r.roundNumber === selectedRound) ||
+      replays.find((r) => r.frames && r.frames.length > 0) ||
+      replays[0]
+    );
+  }, [analysis, selectedRound]);
+
+  const handleJumpToTime = (seconds) => {
+    setJumpRequest({ time: seconds, seq: Date.now() });
   };
 
   return (
@@ -96,7 +123,7 @@ export default function App() {
             <div className="loading-pulse" />
             <h3>
               {uploadProgress?.phase === 'parsing'
-                ? 'Читаємо тіки та ігрові події CS2...'
+                ? 'Читаємо тіки, траєкторії та гранати CS2...'
                 : `Завантажуємо .dem файл (${uploadProgress?.percent ?? 0}%)...`}
             </h3>
             <p className="panel-subtitle">
@@ -158,7 +185,19 @@ export default function App() {
 
             <RadarMap
               mapName={analysis.mapName}
+              targetSteamId={analysis.steamId}
               radarEvents={analysis.radarEvents || []}
+              roundReplays={analysis.roundReplays || []}
+              selectedRound={selectedRoundReplay?.roundNumber ?? null}
+              onSelectRound={setSelectedRound}
+              jumpRequest={jumpRequest}
+            />
+
+            <UtilityPanel
+              summary={analysis.summary}
+              selectedRoundReplay={selectedRoundReplay}
+              selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
+              onJumpToTime={handleJumpToTime}
             />
 
             <RoundsTimeline rounds={analysis.rounds} />
@@ -177,16 +216,16 @@ export default function App() {
               </div>
               <div className="onboarding-card">
                 <span className="step-num mono">02</span>
-                <h4>Введіть SteamID64</h4>
+                <h4>Оберіть свій нік зі списку</h4>
                 <p>
-                  Ваш 17-значний SteamID64 автоматично зберігається у браузері для миттєвого аналізу наступних матчів.
+                  Список реальних гравців матчу визначається автоматично — достатньо клікнути по своєму ніку без пошуку SteamID64.
                 </p>
               </div>
               <div className="onboarding-card">
                 <span className="step-num mono">03</span>
-                <h4>Знаходьте помилки таймінгу</h4>
+                <h4>Дивіться 2D-реплей та гранати</h4>
                 <p>
-                  Перевіряйте Open Duels, ADR та ранні смерті до 25-ї секунди після freeze time на інтерактивному таймлайні.
+                  Аналізуйте пораундовий 2D-реплей на офіційних картах CS2, ефективність гранат, Open Duels та ранні смерті до 25с.
                 </p>
               </div>
             </div>

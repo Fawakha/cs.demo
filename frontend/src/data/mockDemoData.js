@@ -34,6 +34,10 @@ export const MOCK_DEMO_ANALYSIS = {
     openDuelsWinrate: 62.5,
     earlyDeathsCount: 4,
     avgDeathTimeSeconds: 41.8,
+    enemiesFlashed: 14,
+    flashAssists: 3,
+    utilityDamage: 312,
+    tradeKills: 5,
   },
   topWeapons: [
     {
@@ -645,4 +649,461 @@ export const MOCK_DEMO_ANALYSIS = {
     // R23 (T Side): Match-winning clutch kill on Bombsite A
     { attackerX: -520, attackerY: -1960, victimX: -1160, victimY: -1840, isPlayerKill: true, isEarlyDeath: false, isHeadshot: false, isOpening: false, weapon: 'AK-47', roundNumber: 23, roundTimeSeconds: 68.4, opponent: 'k0bra', playerSide: 'T' },
   ],
+  roundReplays: buildMockMirageReplays(),
 };
+
+function interpolateTrack(track, time) {
+  if (time <= track[0].t) return track[0];
+  const last = track[track.length - 1];
+  if (time >= last.t) return last;
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i];
+    const b = track[i + 1];
+    if (time >= a.t && time <= b.t) {
+      const ratio = (time - a.t) / Math.max(0.001, b.t - a.t);
+      let dYaw = ((b.yaw - a.yaw + 540) % 360) - 180;
+      return {
+        x: Math.round(a.x + (b.x - a.x) * ratio),
+        y: Math.round(a.y + (b.y - a.y) * ratio),
+        yaw: Math.round((a.yaw + dYaw * ratio) * 10) / 10,
+        hp: ratio < 0.5 ? a.hp : b.hp,
+        weapon: ratio < 0.5 ? a.weapon : b.weapon,
+        flashed: Boolean(a.flashed && ratio < 0.8),
+      };
+    }
+  }
+  return last;
+}
+
+function generateFrames(duration, actorConfigs) {
+  const frames = [];
+  for (let t = 0; t <= duration + 0.001; t = Math.round((t + 0.25) * 100) / 100) {
+    const players = [];
+    for (const actor of actorConfigs) {
+      if (actor.deathTime != null && t >= actor.deathTime) continue;
+      const state = interpolateTrack(actor.track, t);
+      players.push({
+        steamId: actor.steamId,
+        name: actor.name,
+        team: actor.team,
+        x: state.x,
+        y: state.y,
+        yaw: state.yaw,
+        hp: state.hp,
+        isAlive: true,
+        activeWeapon: state.weapon,
+        isFlashed: state.flashed,
+      });
+    }
+    frames.push({ timeSeconds: t, players });
+  }
+  return frames;
+}
+
+function buildMockMirageReplays() {
+  const ct = MOCK_DEMO_PLAYERS.slice(0, 5);
+  const t = MOCK_DEMO_PLAYERS.slice(5, 10);
+
+  // Round 1: CT Pistol Hold on A Site (PulseRifler 2K USP-S + Smoke & Flash)
+  const r1Duration = 36;
+  const r1Actors = [
+    { ...ct[0], deathTime: null, track: [
+      { t: 0, x: -1650, y: -1880, yaw: 15, hp: 100, weapon: 'USP-S' },
+      { t: 6, x: -1120, y: -1820, yaw: 18, hp: 100, weapon: 'USP-S' },
+      { t: 14, x: -940, y: -1860, yaw: 24, hp: 100, weapon: 'USP-S' },
+      { t: 22, x: -720, y: -1760, yaw: -18, hp: 82, weapon: 'USP-S' },
+      { t: 36, x: -560, y: -1860, yaw: 10, hp: 82, weapon: 'USP-S' },
+    ]},
+    { ...ct[1], deathTime: 24.5, track: [
+      { t: 0, x: -1610, y: -1760, yaw: 35, hp: 100, weapon: 'USP-S' },
+      { t: 8, x: -820, y: -1350, yaw: 25, hp: 100, weapon: 'USP-S' },
+      { t: 18, x: -740, y: -1460, yaw: -12, hp: 56, weapon: 'USP-S', flashed: true },
+      { t: 24.5, x: -690, y: -1580, yaw: -25, hp: 20, weapon: 'USP-S' },
+    ]},
+    { ...ct[2], deathTime: null, track: [
+      { t: 0, x: -1700, y: -1680, yaw: 65, hp: 100, weapon: 'USP-S' },
+      { t: 9, x: -1120, y: -820, yaw: 5, hp: 100, weapon: 'USP-S' },
+      { t: 21, x: -1020, y: -1280, yaw: -35, hp: 100, weapon: 'USP-S' },
+      { t: 36, x: -780, y: -1640, yaw: 5, hp: 100, weapon: 'USP-S' },
+    ]},
+    { ...ct[3], deathTime: null, track: [
+      { t: 0, x: -1760, y: -1540, yaw: 90, hp: 100, weapon: 'USP-S' },
+      { t: 10, x: -1220, y: -120, yaw: 12, hp: 100, weapon: 'USP-S' },
+      { t: 24, x: -960, y: -980, yaw: -50, hp: 100, weapon: 'USP-S' },
+      { t: 36, x: -860, y: -1480, yaw: -20, hp: 100, weapon: 'USP-S' },
+    ]},
+    { ...ct[4], deathTime: null, track: [
+      { t: 0, x: -1820, y: -1420, yaw: 95, hp: 100, weapon: 'USP-S' },
+      { t: 11, x: -2050, y: 360, yaw: 15, hp: 100, weapon: 'USP-S' },
+      { t: 25, x: -1920, y: -560, yaw: -75, hp: 100, weapon: 'USP-S' },
+      { t: 36, x: -1420, y: -1760, yaw: 10, hp: 100, weapon: 'USP-S' },
+    ]},
+    { ...t[0], deathTime: 16.4, track: [
+      { t: 0, x: 1200, y: -320, yaw: -140, hp: 100, weapon: 'Glock-18' },
+      { t: 8, x: 460, y: -1240, yaw: -155, hp: 100, weapon: 'Glock-18' },
+      { t: 14, x: 60, y: -1420, yaw: -165, hp: 100, weapon: 'Glock-18', flashed: true },
+      { t: 16.4, x: -120, y: -1460, yaw: -170, hp: 100, weapon: 'Glock-18' },
+    ]},
+    { ...t[1], deathTime: 29.8, track: [
+      { t: 0, x: 1160, y: -420, yaw: -135, hp: 100, weapon: 'Glock-18' },
+      { t: 10, x: 620, y: -1880, yaw: -170, hp: 100, weapon: 'Glock-18' },
+      { t: 22, x: 340, y: -2040, yaw: -175, hp: 100, weapon: 'Glock-18' },
+      { t: 29.8, x: 180, y: -2060, yaw: 165, hp: 100, weapon: 'Glock-18' },
+    ]},
+    { ...t[2], deathTime: 26.2, track: [
+      { t: 0, x: 1120, y: -240, yaw: -145, hp: 100, weapon: 'Glock-18' },
+      { t: 11, x: 240, y: -1380, yaw: -165, hp: 100, weapon: 'Glock-18' },
+      { t: 20, x: -240, y: -1540, yaw: -150, hp: 100, weapon: 'Glock-18' },
+      { t: 26.2, x: -420, y: -1680, yaw: -165, hp: 45, weapon: 'Glock-18' },
+    ]},
+    { ...t[3], deathTime: 32.0, track: [
+      { t: 0, x: 1240, y: -180, yaw: -155, hp: 100, weapon: 'Glock-18' },
+      { t: 12, x: -140, y: -620, yaw: -145, hp: 100, weapon: 'Glock-18' },
+      { t: 24, x: -580, y: -1120, yaw: -120, hp: 100, weapon: 'Glock-18' },
+      { t: 32.0, x: -720, y: -1420, yaw: -135, hp: 38, weapon: 'Glock-18' },
+    ]},
+    { ...t[4], deathTime: 34.4, track: [
+      { t: 0, x: 1100, y: -380, yaw: -140, hp: 100, weapon: 'Glock-18' },
+      { t: 14, x: 180, y: -1480, yaw: -170, hp: 100, weapon: 'Glock-18' },
+      { t: 28, x: -340, y: -1940, yaw: 170, hp: 100, weapon: 'Glock-18' },
+      { t: 34.4, x: -480, y: -1980, yaw: 165, hp: 24, weapon: 'Glock-18' },
+    ]},
+  ];
+
+  // Round 5: CT M4A1-S Full Buy A Hold with Smoke, Molotov, HE & Flash
+  const r5Duration = 58;
+  const r5Actors = [
+    { ...ct[0], deathTime: null, track: [
+      { t: 0, x: -1650, y: -1860, yaw: 20, hp: 100, weapon: 'M4A1-S' },
+      { t: 10, x: -820, y: -1380, yaw: -12, hp: 100, weapon: 'M4A1-S' },
+      { t: 26, x: -740, y: -1360, yaw: -18, hp: 100, weapon: 'M4A1-S' },
+      { t: 40, x: -610, y: -1680, yaw: -35, hp: 78, weapon: 'M4A1-S' },
+      { t: 58, x: -540, y: -1820, yaw: -22, hp: 78, weapon: 'M4A1-S' },
+    ]},
+    { ...ct[1], deathTime: 36.2, track: [
+      { t: 0, x: -1580, y: -1780, yaw: 12, hp: 100, weapon: 'M4A4' },
+      { t: 12, x: -1160, y: -1820, yaw: 14, hp: 100, weapon: 'M4A4' },
+      { t: 28, x: -940, y: -1940, yaw: 18, hp: 62, weapon: 'M4A4' },
+      { t: 36.2, x: -860, y: -1960, yaw: 22, hp: 15, weapon: 'M4A4' },
+    ]},
+    { ...ct[2], deathTime: null, track: [
+      { t: 0, x: -1680, y: -1650, yaw: 65, hp: 100, weapon: 'AWP' },
+      { t: 9, x: -1140, y: -840, yaw: 4, hp: 100, weapon: 'AWP' },
+      { t: 32, x: -1080, y: -1440, yaw: -25, hp: 100, weapon: 'AWP' },
+      { t: 58, x: -1020, y: -1660, yaw: -12, hp: 100, weapon: 'AWP' },
+    ]},
+    { ...ct[3], deathTime: null, track: [
+      { t: 0, x: -1750, y: -1520, yaw: 85, hp: 100, weapon: 'M4A1-S' },
+      { t: 12, x: -1180, y: -140, yaw: 8, hp: 100, weapon: 'M4A1-S' },
+      { t: 35, x: -820, y: -960, yaw: -65, hp: 100, weapon: 'M4A1-S' },
+      { t: 58, x: -640, y: -1420, yaw: -45, hp: 100, weapon: 'M4A1-S' },
+    ]},
+    { ...ct[4], deathTime: null, track: [
+      { t: 0, x: -1810, y: -1400, yaw: 92, hp: 100, weapon: 'MP9' },
+      { t: 14, x: -2060, y: 420, yaw: 12, hp: 100, weapon: 'MP9' },
+      { t: 40, x: -1960, y: -480, yaw: -80, hp: 100, weapon: 'MP9' },
+      { t: 58, x: -1480, y: -1780, yaw: 8, hp: 100, weapon: 'MP9' },
+    ]},
+    { ...t[0], deathTime: 39.4, track: [
+      { t: 0, x: 1180, y: -310, yaw: -145, hp: 100, weapon: 'AK-47' },
+      { t: 14, x: 240, y: -680, yaw: 175, hp: 100, weapon: 'AK-47' },
+      { t: 30, x: -180, y: -1220, yaw: -140, hp: 72, weapon: 'AK-47' },
+      { t: 39.4, x: -460, y: -1580, yaw: -155, hp: 28, weapon: 'AK-47' },
+    ]},
+    { ...t[1], deathTime: 54.0, track: [
+      { t: 0, x: 1140, y: -410, yaw: -135, hp: 100, weapon: 'AK-47' },
+      { t: 18, x: 480, y: -2020, yaw: 178, hp: 100, weapon: 'AK-47' },
+      { t: 42, x: 140, y: -2100, yaw: 172, hp: 84, weapon: 'AK-47' },
+      { t: 54.0, x: -190, y: -2140, yaw: 150, hp: 42, weapon: 'AK-47' },
+    ]},
+    { ...t[2], deathTime: 46.1, track: [
+      { t: 0, x: 1120, y: -260, yaw: -150, hp: 100, weapon: 'AK-47' },
+      { t: 16, x: 320, y: -1420, yaw: -168, hp: 64, weapon: 'AK-47' },
+      { t: 34, x: -210, y: -1640, yaw: -158, hp: 52, weapon: 'AK-47' },
+      { t: 46.1, x: -480, y: -1880, yaw: -170, hp: 22, weapon: 'AK-47' },
+    ]},
+    { ...t[3], deathTime: 28.4, track: [
+      { t: 0, x: 1220, y: -360, yaw: -140, hp: 100, weapon: 'AK-47' },
+      { t: 12, x: 420, y: -1360, yaw: -165, hp: 100, weapon: 'AK-47' },
+      { t: 24, x: 80, y: -1460, yaw: -172, hp: 58, weapon: 'AK-47', flashed: true },
+      { t: 28.4, x: -150, y: -1480, yaw: -175, hp: 58, weapon: 'AK-47' },
+    ]},
+    { ...t[4], deathTime: 49.5, track: [
+      { t: 0, x: 1080, y: -220, yaw: -160, hp: 100, weapon: 'AWP' },
+      { t: 15, x: 260, y: -640, yaw: 178, hp: 100, weapon: 'AWP' },
+      { t: 38, x: -240, y: -880, yaw: -125, hp: 100, weapon: 'AWP' },
+      { t: 49.5, x: -460, y: -1280, yaw: -135, hp: 100, weapon: 'AWP' },
+    ]},
+  ];
+
+  // Round 15: T Side Mid-to-A Execute (Window Smoke, Jungle Smoke, A Ramp Flash + 2K)
+  const r15Duration = 60;
+  const r15Actors = [
+    { ...ct[0], team: 'T', deathTime: null, track: [
+      { t: 0, x: 1200, y: -320, yaw: 175, hp: 100, weapon: 'AK-47' },
+      { t: 10, x: 380, y: -660, yaw: 178, hp: 100, weapon: 'AK-47' },
+      { t: 20, x: 210, y: -690, yaw: 176, hp: 100, weapon: 'AK-47' },
+      { t: 38, x: 380, y: -1760, yaw: -160, hp: 100, weapon: 'AK-47' },
+      { t: 54, x: 160, y: -2060, yaw: 172, hp: 74, weapon: 'AK-47' },
+      { t: 60, x: -240, y: -1980, yaw: 165, hp: 74, weapon: 'AK-47' },
+    ]},
+    { ...ct[1], team: 'T', deathTime: 44.2, track: [
+      { t: 0, x: 1160, y: -400, yaw: -145, hp: 100, weapon: 'AK-47' },
+      { t: 16, x: -280, y: -740, yaw: -135, hp: 100, weapon: 'AK-47' },
+      { t: 34, x: -780, y: -1240, yaw: -115, hp: 64, weapon: 'AK-47' },
+      { t: 44.2, x: -840, y: -1480, yaw: -140, hp: 18, weapon: 'AK-47' },
+    ]},
+    { ...ct[2], team: 'T', deathTime: null, track: [
+      { t: 0, x: 1120, y: -240, yaw: 175, hp: 100, weapon: 'AWP' },
+      { t: 14, x: 140, y: -640, yaw: 175, hp: 100, weapon: 'AWP' },
+      { t: 36, x: -160, y: -1420, yaw: -165, hp: 100, weapon: 'AWP' },
+      { t: 60, x: -380, y: -1720, yaw: -170, hp: 100, weapon: 'AWP' },
+    ]},
+    { ...ct[3], team: 'T', deathTime: null, track: [
+      { t: 0, x: 1220, y: -180, yaw: 145, hp: 100, weapon: 'AK-47' },
+      { t: 18, x: -420, y: 680, yaw: 178, hp: 100, weapon: 'AK-47' },
+      { t: 40, x: -960, y: -160, yaw: -95, hp: 100, weapon: 'AK-47' },
+      { t: 60, x: -860, y: -1180, yaw: -105, hp: 100, weapon: 'AK-47' },
+    ]},
+    { ...ct[4], team: 'T', deathTime: 50.8, track: [
+      { t: 0, x: 1100, y: -360, yaw: -145, hp: 100, weapon: 'Galil AR' },
+      { t: 22, x: 180, y: -1440, yaw: -168, hp: 100, weapon: 'Galil AR' },
+      { t: 42, x: -360, y: -1660, yaw: -160, hp: 50, weapon: 'Galil AR' },
+      { t: 50.8, x: -540, y: -1820, yaw: 175, hp: 12, weapon: 'Galil AR' },
+    ]},
+    { ...t[0], team: 'CT', deathTime: 47.0, track: [
+      { t: 0, x: -1640, y: -1860, yaw: 20, hp: 100, weapon: 'M4A4' },
+      { t: 14, x: -820, y: -1380, yaw: -5, hp: 100, weapon: 'M4A4' },
+      { t: 36, x: -960, y: -1580, yaw: 15, hp: 70, weapon: 'M4A4' },
+      { t: 47.0, x: -1040, y: -1760, yaw: 10, hp: 30, weapon: 'M4A4' },
+    ]},
+    { ...t[1], team: 'CT', deathTime: 56.2, track: [
+      { t: 0, x: -1580, y: -1760, yaw: 15, hp: 100, weapon: 'M4A1-S' },
+      { t: 14, x: -580, y: -1960, yaw: 25, hp: 100, weapon: 'M4A1-S' },
+      { t: 46, x: -660, y: -1940, yaw: 10, hp: 62, weapon: 'M4A1-S', flashed: true },
+      { t: 56.2, x: -660, y: -1940, yaw: 5, hp: 62, weapon: 'M4A1-S' },
+    ]},
+    { ...t[2], team: 'CT', deathTime: 52.4, track: [
+      { t: 0, x: -1720, y: -1540, yaw: 85, hp: 100, weapon: 'M4A1-S' },
+      { t: 14, x: -1160, y: -180, yaw: 10, hp: 100, weapon: 'M4A1-S' },
+      { t: 38, x: -1340, y: -1560, yaw: -15, hp: 100, weapon: 'M4A1-S' },
+      { t: 52.4, x: -1180, y: -1840, yaw: 5, hp: 44, weapon: 'M4A1-S' },
+    ]},
+    { ...t[3], team: 'CT', deathTime: 58.1, track: [
+      { t: 0, x: -1800, y: -1420, yaw: 92, hp: 100, weapon: 'M4A4' },
+      { t: 14, x: -2060, y: 400, yaw: 15, hp: 100, weapon: 'M4A4' },
+      { t: 42, x: -1820, y: -1240, yaw: -65, hp: 100, weapon: 'M4A4' },
+      { t: 58.1, x: -1380, y: -1860, yaw: 8, hp: 32, weapon: 'M4A4' },
+    ]},
+    { ...t[4], team: 'CT', deathTime: 20.5, track: [
+      { t: 0, x: -1680, y: -1680, yaw: 60, hp: 100, weapon: 'AWP' },
+      { t: 10, x: -1120, y: -810, yaw: 2, hp: 100, weapon: 'AWP' },
+      { t: 18, x: -1120, y: -810, yaw: 0, hp: 100, weapon: 'AWP', flashed: true },
+      { t: 20.5, x: -1120, y: -810, yaw: 0, hp: 100, weapon: 'AWP' },
+    ]},
+  ];
+
+  return [
+    {
+      roundNumber: 1,
+      durationSeconds: r1Duration,
+      playerSide: 'CT',
+      result: 'Win',
+      winnerSide: 'CT',
+      frames: generateFrames(r1Duration, r1Actors),
+      grenades: [
+        {
+          type: 'Smoke',
+          x: -210,
+          y: -1470,
+          startSeconds: 8.5,
+          endSeconds: 28.5,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'CT',
+          isTargetPlayer: true,
+          damage: 0,
+          flashedEnemies: [],
+        },
+        {
+          type: 'Flash',
+          x: -160,
+          y: -1520,
+          startSeconds: 14.2,
+          endSeconds: 15.7,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'CT',
+          isTargetPlayer: true,
+          damage: 0,
+          flashedEnemies: [{ steamId: t[0].steamId, name: t[0].name, duration: 2.35 }],
+        },
+        {
+          type: 'Flash',
+          x: -690,
+          y: -1520,
+          startSeconds: 17.5,
+          endSeconds: 19.0,
+          throwerSteamId: t[2].steamId,
+          throwerName: t[2].name,
+          throwerTeam: 'T',
+          isTargetPlayer: false,
+          damage: 0,
+          flashedEnemies: [{ steamId: ct[1].steamId, name: ct[1].name, duration: 1.9 }],
+        },
+      ],
+      kills: [
+        { timeSeconds: 16.4, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'CT', attackerX: -940, attackerY: -1860, victimSteamId: t[0].steamId, victimName: t[0].name, victimTeam: 'T', victimX: -120, victimY: -1460, weapon: 'USP-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 24.5, attackerSteamId: t[2].steamId, attackerName: t[2].name, attackerTeam: 'T', attackerX: -390, attackerY: -1640, victimSteamId: ct[1].steamId, victimName: ct[1].name, victimTeam: 'CT', victimX: -690, victimY: -1580, weapon: 'Glock-18', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 26.2, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'CT', attackerX: -980, attackerY: -1380, victimSteamId: t[2].steamId, victimName: t[2].name, victimTeam: 'T', victimX: -420, victimY: -1680, weapon: 'USP-S', isHeadshot: true, isTrade: true, isFlashAssisted: false },
+        { timeSeconds: 29.8, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'CT', attackerX: -720, attackerY: -1760, victimSteamId: t[1].steamId, victimName: t[1].name, victimTeam: 'T', victimX: 180, victimY: -2060, weapon: 'USP-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 32.0, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'CT', attackerX: -910, attackerY: -1280, victimSteamId: t[3].steamId, victimName: t[3].name, victimTeam: 'T', victimX: -720, victimY: -1420, weapon: 'USP-S', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 34.4, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'CT', attackerX: -820, attackerY: -1620, victimSteamId: t[4].steamId, victimName: t[4].name, victimTeam: 'T', victimX: -480, victimY: -1980, weapon: 'USP-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+      ],
+    },
+    {
+      roundNumber: 5,
+      durationSeconds: r5Duration,
+      playerSide: 'CT',
+      result: 'Win',
+      winnerSide: 'CT',
+      frames: generateFrames(r5Duration, r5Actors),
+      grenades: [
+        {
+          type: 'Molotov',
+          x: -110,
+          y: -1460,
+          startSeconds: 11.2,
+          endSeconds: 18.2,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'CT',
+          isTargetPlayer: true,
+          damage: 42,
+          flashedEnemies: [],
+        },
+        {
+          type: 'HE',
+          x: 60,
+          y: -1440,
+          startSeconds: 15.6,
+          endSeconds: 16.6,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'CT',
+          isTargetPlayer: true,
+          damage: 54,
+          flashedEnemies: [],
+        },
+        {
+          type: 'Smoke',
+          x: -740,
+          y: -1480,
+          startSeconds: 21.0,
+          endSeconds: 41.0,
+          throwerSteamId: t[0].steamId,
+          throwerName: t[0].name,
+          throwerTeam: 'T',
+          isTargetPlayer: false,
+          damage: 0,
+          flashedEnemies: [],
+        },
+        {
+          type: 'Flash',
+          x: -220,
+          y: -1480,
+          startSeconds: 26.8,
+          endSeconds: 28.3,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'CT',
+          isTargetPlayer: true,
+          damage: 0,
+          flashedEnemies: [
+            { steamId: t[3].steamId, name: t[3].name, duration: 2.8 },
+            { steamId: t[2].steamId, name: t[2].name, duration: 1.45 },
+          ],
+        },
+      ],
+      kills: [
+        { timeSeconds: 28.4, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'CT', attackerX: -740, attackerY: -1360, victimSteamId: t[3].steamId, victimName: t[3].name, victimTeam: 'T', victimX: -150, victimY: -1480, weapon: 'M4A1-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 36.2, attackerSteamId: t[0].steamId, attackerName: t[0].name, attackerTeam: 'T', attackerX: -390, attackerY: -1520, victimSteamId: ct[1].steamId, victimName: ct[1].name, victimTeam: 'CT', victimX: -860, victimY: -1960, weapon: 'AK-47', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 39.4, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'CT', attackerX: -1060, attackerY: -1520, victimSteamId: t[0].steamId, victimName: t[0].name, victimTeam: 'T', victimX: -460, victimY: -1580, weapon: 'AWP', isHeadshot: false, isTrade: true, isFlashAssisted: false },
+        { timeSeconds: 46.1, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'CT', attackerX: -1040, attackerY: -1620, victimSteamId: t[2].steamId, victimName: t[2].name, victimTeam: 'T', victimX: -480, victimY: -1880, weapon: 'AWP', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 49.5, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'CT', attackerX: -720, attackerY: -1240, victimSteamId: t[4].steamId, victimName: t[4].name, victimTeam: 'T', victimX: -460, victimY: -1280, weapon: 'M4A1-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 54.0, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'CT', attackerX: -540, attackerY: -1820, victimSteamId: t[1].steamId, victimName: t[1].name, victimTeam: 'T', victimX: -190, victimY: -2140, weapon: 'M4A1-S', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+      ],
+    },
+    {
+      roundNumber: 15,
+      durationSeconds: r15Duration,
+      playerSide: 'T',
+      result: 'Win',
+      winnerSide: 'T',
+      frames: generateFrames(r15Duration, r15Actors),
+      grenades: [
+        {
+          type: 'Smoke',
+          x: -1080,
+          y: -810,
+          startSeconds: 9.8,
+          endSeconds: 29.8,
+          throwerSteamId: ct[1].steamId,
+          throwerName: ct[1].name,
+          throwerTeam: 'T',
+          isTargetPlayer: false,
+          damage: 0,
+          flashedEnemies: [],
+        },
+        {
+          type: 'Flash',
+          x: -940,
+          y: -780,
+          startSeconds: 18.4,
+          endSeconds: 19.9,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'T',
+          isTargetPlayer: true,
+          damage: 0,
+          flashedEnemies: [{ steamId: t[4].steamId, name: t[4].name, duration: 2.65 }],
+        },
+        {
+          type: 'Smoke',
+          x: -960,
+          y: -1540,
+          startSeconds: 37.5,
+          endSeconds: 57.5,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'T',
+          isTargetPlayer: true,
+          damage: 0,
+          flashedEnemies: [],
+        },
+        {
+          type: 'Molotov',
+          x: -660,
+          y: -1920,
+          startSeconds: 43.0,
+          endSeconds: 50.0,
+          throwerSteamId: ct[0].steamId,
+          throwerName: ct[0].name,
+          throwerTeam: 'T',
+          isTargetPlayer: true,
+          damage: 38,
+          flashedEnemies: [],
+        },
+      ],
+      kills: [
+        { timeSeconds: 20.5, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'T', attackerX: 210, attackerY: -690, victimSteamId: t[4].steamId, victimName: t[4].name, victimTeam: 'CT', victimX: -1120, victimY: -810, weapon: 'AK-47', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 44.2, attackerSteamId: t[0].steamId, attackerName: t[0].name, attackerTeam: 'CT', attackerX: -1010, attackerY: -1680, victimSteamId: ct[1].steamId, victimName: ct[1].name, victimTeam: 'T', victimX: -840, victimY: -1480, weapon: 'M4A4', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 47.0, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'T', attackerX: -280, attackerY: -1580, victimSteamId: t[0].steamId, victimName: t[0].name, victimTeam: 'CT', victimX: -1040, victimY: -1760, weapon: 'AWP', isHeadshot: false, isTrade: true, isFlashAssisted: false },
+        { timeSeconds: 50.8, attackerSteamId: t[2].steamId, attackerName: t[2].name, attackerTeam: 'CT', attackerX: -1200, attackerY: -1820, victimSteamId: ct[4].steamId, victimName: ct[4].name, victimTeam: 'T', victimX: -540, victimY: -1820, weapon: 'M4A1-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 52.4, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'T', attackerX: -340, attackerY: -1680, victimSteamId: t[2].steamId, victimName: t[2].name, victimTeam: 'CT', victimX: -1180, victimY: -1840, weapon: 'AWP', isHeadshot: false, isTrade: true, isFlashAssisted: false },
+        { timeSeconds: 56.2, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'T', attackerX: 160, attackerY: -2060, victimSteamId: t[1].steamId, victimName: t[1].name, victimTeam: 'CT', victimX: -660, victimY: -1940, weapon: 'AK-47', isHeadshot: false, isTrade: false, isFlashAssisted: false },
+        { timeSeconds: 58.1, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'T', attackerX: -860, attackerY: -1180, victimSteamId: t[3].steamId, victimName: t[3].name, victimTeam: 'CT', victimX: -1380, victimY: -1860, weapon: 'AK-47', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+      ],
+    },
+  ];
+}
