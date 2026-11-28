@@ -13,6 +13,8 @@ export const MAP_RADAR_CONFIG = {
 const RADAR_SIZE = 1024;
 const HOVER_HIT_RADIUS_PX = 20;
 const PLAYBACK_SPEEDS = [1, 2, 4];
+const TRAJECTORY_FADE_SECONDS = 2.8;
+const KILLFEED_FRESH_WINDOW_SECONDS = 5.0;
 
 const TRAJECTORY_FILTERS = [
   { key: 'all', label: 'Усі' },
@@ -92,6 +94,22 @@ function sampleTrajectoryAtTime(trajectory, timeSec) {
     }
   }
   return { x: trajectory[lastIdx].x, y: trajectory[lastIdx].y, upToIndex: lastIdx };
+}
+
+function estimateBounceTime(bounce, trajectory) {
+  if (!trajectory || trajectory.length === 0) return 0;
+  let bestTime = trajectory[0].timeSeconds;
+  let bestDistSq = Infinity;
+  for (const pt of trajectory) {
+    const dx = pt.x - bounce.x;
+    const dy = pt.y - bounce.y;
+    const dSq = dx * dx + dy * dy;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestTime = pt.timeSeconds;
+    }
+  }
+  return bestTime;
 }
 
 function createProjector(mapConfig, radarEvents, roundReplays) {
@@ -237,13 +255,13 @@ function getInterpolatedPlayers(frames, timeSeconds) {
   return interpolated;
 }
 
-function drawGrenadeTrajectoryPath(ctx, grenade, project, options) {
-  const { isHighlighted, alpha, lineWidth, drawEndpoints } = options;
+function drawFullGrenadeTrajectory(ctx, grenade, project, options) {
+  const { isHighlighted, alpha, lineWidth, dashed, drawEndpoints } = options;
   const pts = (grenade.trajectory || [])
     .map((p) => project(p.x, p.y))
     .filter(Boolean);
 
-  if (pts.length < 2) return;
+  if (pts.length < 2 || alpha <= 0.01) return;
   const style = getNadeStyle(grenade.type);
 
   ctx.save();
@@ -261,19 +279,18 @@ function drawGrenadeTrajectoryPath(ctx, grenade, project, options) {
   if (isHighlighted) {
     ctx.shadowColor = style.glow;
     ctx.shadowBlur = 12;
-  } else {
+  } else if (dashed) {
     ctx.setLineDash([7, 5]);
   }
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.shadowBlur = 0;
 
-  // Draw wall bounce markers
   for (const b of grenade.bounces || []) {
     const bp = project(b.x, b.y);
     if (!bp) continue;
     ctx.beginPath();
-    ctx.arc(bp.x, bp.y, isHighlighted ? 5.5 : 3.8, 0, Math.PI * 2);
+    ctx.arc(bp.x, bp.y, isHighlighted ? 5.5 : 4, 0, Math.PI * 2);
     ctx.fillStyle = '#08080A';
     ctx.fill();
     ctx.lineWidth = isHighlighted ? 2.4 : 1.8;
@@ -282,7 +299,6 @@ function drawGrenadeTrajectoryPath(ctx, grenade, project, options) {
   }
 
   if (drawEndpoints) {
-    // Throw origin circle
     const startPt = pts[0];
     ctx.beginPath();
     ctx.arc(startPt.x, startPt.y, isHighlighted ? 6 : 4, 0, Math.PI * 2);
@@ -292,7 +308,6 @@ function drawGrenadeTrajectoryPath(ctx, grenade, project, options) {
     ctx.strokeStyle = '#08080A';
     ctx.stroke();
 
-    // Detonation target marker
     const endPt = pts[pts.length - 1];
     ctx.beginPath();
     ctx.arc(endPt.x, endPt.y, isHighlighted ? 11 : 6, 0, Math.PI * 2);
@@ -325,8 +340,11 @@ export default function RadarMap({
 
   const [viewMode, setViewMode] = useState(hasReplayData ? 'replay' : 'overview');
   const [overviewFilter, setOverviewFilter] = useState('all');
-  const [showTrajectories, setShowTrajectories] = useState(true);
+  // Static full-round trajectories OFF by default — dynamic time-synced trajectories are active!
+  const [showAllStaticTrajectories, setShowAllStaticTrajectories] = useState(false);
   const [trajectoryFilter, setTrajectoryFilter] = useState('all');
+  const [liveOnlyKillfeed, setLiveOnlyKillfeed] = useState(false);
+
   const [radarImg, setRadarImg] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -493,6 +511,12 @@ export default function RadarMap({
     return activeRoundReplay.grenades.find((g) => g.id === highlightedGrenadeId) || null;
   }, [highlightedGrenadeId, activeRoundReplay]);
 
+  const visibleKillfeed = useMemo(() => {
+    const allKills = activeRoundReplay?.kills || [];
+    if (!liveOnlyKillfeed) return allKills;
+    return allKills.filter((k) => k.timeSeconds <= currentTime);
+  }, [activeRoundReplay, liveOnlyKillfeed, currentTime]);
+
   const matchesTrajectoryFilter = (g) => {
     if (trajectoryFilter === 'all') return true;
     if (trajectoryFilter === 'mine') return Boolean(g.isTargetPlayer);
@@ -511,7 +535,7 @@ export default function RadarMap({
 
       if (radarImg) {
         ctx.drawImage(radarImg, 0, 0, RADAR_SIZE, RADAR_SIZE);
-        ctx.fillStyle = 'rgba(8, 8, 10, 0.24)';
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.22)';
         ctx.fillRect(0, 0, RADAR_SIZE, RADAR_SIZE);
       } else {
         drawFallbackGrid(ctx, RADAR_SIZE, mapName);
@@ -519,40 +543,47 @@ export default function RadarMap({
 
       const grenades = activeRoundReplay.grenades || [];
 
-      // 1. Optional persistent/filtered grenade flight trajectories
-      if (showTrajectories) {
+      // 1. Optional static trajectories (ONLY when user explicitly toggles it ON)
+      if (showAllStaticTrajectories) {
         for (const g of grenades) {
           if (g.id === highlightedGrenadeId) continue;
           if (!matchesTrajectoryFilter(g)) continue;
           if (!g.trajectory || g.trajectory.length < 2) continue;
 
-          drawGrenadeTrajectoryPath(ctx, g, project, {
+          drawFullGrenadeTrajectory(ctx, g, project, {
             isHighlighted: false,
-            alpha: 0.45,
-            lineWidth: 2.2,
+            alpha: 0.4,
+            lineWidth: 2.1,
+            dashed: true,
             drawEndpoints: true,
           });
         }
       }
 
-      // 2. Active in-flight grenades with luminous trailing tail
+      // 2. Dynamic time-synced grenade trajectories:
+      //    - Before throw: hidden
+      //    - In flight: progressively drawn from throw origin to live position, bounces appear as reached
+      //    - After detonation: fades smoothly from 0.72 -> 0 over 2.8s, then disappears cleanly
       for (const g of grenades) {
-        const { throwT, det } = getGrenadeTimings(g);
-        if (currentTime < throwT || currentTime > det) continue;
+        if (g.id === highlightedGrenadeId) continue;
+        if (!matchesTrajectoryFilter(g)) continue;
         if (!g.trajectory || g.trajectory.length < 2) continue;
 
-        const sampled = sampleTrajectoryAtTime(g.trajectory, currentTime);
-        if (!sampled) continue;
+        const { throwT, det } = getGrenadeTimings(g);
+        if (currentTime < throwT) continue;
 
         const style = getNadeStyle(g.type);
-        const headPt = project(sampled.x, sampled.y);
-        if (!headPt) continue;
 
-        // Luminous tail from throw start to current projectile position
-        ctx.save();
-        ctx.beginPath();
-        const firstPt = project(g.trajectory[0].x, g.trajectory[0].y);
-        if (firstPt) {
+        if (currentTime <= det) {
+          // Progressive in-flight rendering
+          const sampled = sampleTrajectoryAtTime(g.trajectory, currentTime);
+          if (!sampled) continue;
+          const headPt = project(sampled.x, sampled.y);
+          const firstPt = project(g.trajectory[0].x, g.trajectory[0].y);
+          if (!headPt || !firstPt) continue;
+
+          ctx.save();
+          ctx.beginPath();
           ctx.moveTo(firstPt.x, firstPt.y);
           for (let i = 1; i <= sampled.upToIndex; i++) {
             const p = project(g.trajectory[i].x, g.trajectory[i].y);
@@ -566,36 +597,51 @@ export default function RadarMap({
           ctx.shadowColor = style.glow;
           ctx.shadowBlur = 10;
           ctx.stroke();
-        }
 
-        // Bounces already hit during flight
-        for (const b of g.bounces || []) {
-          const bp = project(b.x, b.y);
-          if (!bp) continue;
+          // Reveal bounce dots ONLY once grenade reaches them
           ctx.shadowBlur = 0;
-          ctx.beginPath();
-          ctx.arc(bp.x, bp.y, 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = '#08080A';
-          ctx.fill();
-          ctx.strokeStyle = style.stroke;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
+          for (const b of g.bounces || []) {
+            const bTime = estimateBounceTime(b, g.trajectory);
+            if (currentTime < bTime) continue;
+            const bp = project(b.x, b.y);
+            if (!bp) continue;
+            ctx.beginPath();
+            ctx.arc(bp.x, bp.y, 4.6, 0, Math.PI * 2);
+            ctx.fillStyle = '#08080A';
+            ctx.fill();
+            ctx.strokeStyle = style.stroke;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+          }
 
-        // Glowing projectile dot in flight
-        ctx.shadowColor = style.glow;
-        ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.arc(headPt.x, headPt.y, 6.2, 0, Math.PI * 2);
-        ctx.fillStyle = style.fill;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#08080A';
-        ctx.stroke();
-        ctx.restore();
+          // Glowing projectile head
+          ctx.shadowColor = style.glow;
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.arc(headPt.x, headPt.y, 6.2, 0, Math.PI * 2);
+          ctx.fillStyle = style.fill;
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#08080A';
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          // Smooth post-detonation fade-out over TRAJECTORY_FADE_SECONDS (2.8s)
+          const fadeAge = currentTime - det;
+          if (fadeAge <= TRAJECTORY_FADE_SECONDS) {
+            const fadeAlpha = 0.72 * (1 - fadeAge / TRAJECTORY_FADE_SECONDS);
+            drawFullGrenadeTrajectory(ctx, g, project, {
+              isHighlighted: false,
+              alpha: fadeAlpha,
+              lineWidth: 2.6,
+              dashed: false,
+              drawEndpoints: false,
+            });
+          }
+        }
       }
 
-      // 3. Active detonated grenade effects (Smoke, Molotov, Flash, HE)
+      // 3. Active detonated grenade effects (Smoke 20s, Molotov 7s, Flash 1.5s, HE 1.0s)
       for (const g of grenades) {
         const { det, endT } = getGrenadeTimings(g);
         if (currentTime < det || currentTime > endT) continue;
@@ -689,12 +735,13 @@ export default function RadarMap({
         }
       }
 
-      // 4. Spotlight highlighted grenade from UtilityPanel hover/click
+      // 4. Spotlight highlighted grenade from UtilityPanel hover/click (ALWAYS full path!)
       if (highlightedGrenade) {
-        drawGrenadeTrajectoryPath(ctx, highlightedGrenade, project, {
+        drawFullGrenadeTrajectory(ctx, highlightedGrenade, project, {
           isHighlighted: true,
           alpha: 1,
           lineWidth: 4.2,
+          dashed: false,
           drawEndpoints: true,
         });
       }
@@ -708,7 +755,7 @@ export default function RadarMap({
 
         if (vPt) {
           ctx.save();
-          const xAlpha = age < 3.0 ? 0.9 : 0.38;
+          const xAlpha = age < 3.0 ? 0.92 : 0.4;
           ctx.strokeStyle =
             k.victimTeam === 'CT'
               ? `rgba(56, 189, 248, ${xAlpha})`
@@ -759,7 +806,7 @@ export default function RadarMap({
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
-        ctx.arc(pt.x, pt.y, isTarget ? 40 : 32, canvasAngle - 0.36, canvasAngle + 0.36);
+        ctx.arc(pt.x, pt.y, isTarget ? 42 : 34, canvasAngle - 0.36, canvasAngle + 0.36);
         ctx.closePath();
         ctx.fillStyle = isTarget ? 'rgba(255, 42, 68, 0.3)' : coneColor;
         ctx.fill();
@@ -832,7 +879,7 @@ export default function RadarMap({
       return;
     }
 
-    // Overview Mode
+    // Overview Mode (All Match Duels)
     const hasEarlyDeaths = projectedOverviewMarkers.some(
       (m) => !m.event.isPlayerKill && m.event.isEarlyDeath
     );
@@ -951,7 +998,7 @@ export default function RadarMap({
     project,
     worldScale,
     targetSteamId,
-    showTrajectories,
+    showAllStaticTrajectories,
     trajectoryFilter,
     highlightedGrenadeId,
     highlightedGrenade,
@@ -1075,7 +1122,7 @@ export default function RadarMap({
           </div>
           <p className="panel-subtitle">
             {viewMode === 'replay'
-              ? 'Траєкторії всіх 10 гравців, реальні дуги польоту гранат із відскоками, дими, моліки, флешки та кіли.'
+              ? 'Живе відтворення раунду: гравці, динамічні траєкторії гранат у польоті, дими, моліки й синхронізований CS2 кілфід.'
               : 'Наведіть на точку, щоб побачити вектор пострілу, раунд, час та зброю. Пульсуючі червоні точки — ранні смерті <25с.'}
           </p>
         </div>
@@ -1165,26 +1212,24 @@ export default function RadarMap({
             <label className="traj-toggle">
               <input
                 type="checkbox"
-                checked={showTrajectories}
-                onChange={(e) => setShowTrajectories(e.target.checked)}
+                checked={showAllStaticTrajectories}
+                onChange={(e) => setShowAllStaticTrajectories(e.target.checked)}
               />
-              <span>Траєкторії гранат</span>
+              <span>Показати всі траєкторії раунду статично</span>
             </label>
 
-            {showTrajectories && (
-              <div className="traj-filter-pills" role="group" aria-label="Фільтр траєкторій гранат">
-                {TRAJECTORY_FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    type="button"
-                    className={`traj-pill ${trajectoryFilter === f.key ? 'active' : ''}`}
-                    onClick={() => setTrajectoryFilter(f.key)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="traj-filter-pills" role="group" aria-label="Фільтр траєкторій гранат">
+              {TRAJECTORY_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  className={`traj-pill ${trajectoryFilter === f.key ? 'active' : ''}`}
+                  onClick={() => setTrajectoryFilter(f.key)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
         </>
       ) : (
@@ -1430,136 +1475,137 @@ export default function RadarMap({
               </div>
             </div>
           )}
+
+          {/* Ultra-compact horizontal legend strip below player/map */}
+          <div className="compact-legend-strip">
+            {viewMode === 'replay' ? (
+              <>
+                <span className="cl-item"><span className="cl-dot ct-dot" />CT</span>
+                <span className="cl-item"><span className="cl-dot t-dot" />T</span>
+                <span className="cl-item"><span className="cl-dot target-dot" />Ви</span>
+                <span className="cl-sep" />
+                <span className="cl-item"><span className="cl-line line-smoke" />Smoke</span>
+                <span className="cl-item"><span className="cl-line line-flash" />Flash</span>
+                <span className="cl-item"><span className="cl-line line-molotov" />Molotov</span>
+                <span className="cl-item"><span className="cl-line line-he" />HE</span>
+                <span className="cl-item"><span className="cl-bounce" />Відскік</span>
+              </>
+            ) : (
+              <>
+                <span className="cl-item"><span className="cl-dot kill" />Кіл (жовтий центр — HS)</span>
+                <span className="cl-item"><span className="cl-dot death" />Смерть</span>
+                <span className="cl-item"><span className="cl-dot early-death" />Рання смерть (&lt;25с)</span>
+                <span className="cl-item"><span className="cl-line line-he" />Вектор дуелі</span>
+              </>
+            )}
+          </div>
         </div>
 
+        {/* Right Column (320px): Live CS2-style Killfeed or Duel Summary */}
         <aside className="radar-sidebar">
           {viewMode === 'replay' && activeRoundReplay ? (
-            <>
-              <div className="radar-legend-card">
-                <h4 className="radar-side-title">Позначення та траєкторії</h4>
-                <ul className="radar-legend-list">
-                  <li>
-                    <span className="r-dot ct-dot" />
-                    <span>Гравці CT (сині) · T (помаранчеві)</span>
-                  </li>
-                  <li>
-                    <span className="r-dot target-dot" />
-                    <span>Цільовий гравець (червоне кільце)</span>
-                  </li>
-                  <li>
-                    <span className="r-line line-smoke" />
-                    <span>Траєкторія Smoke (сірий/білий)</span>
-                  </li>
-                  <li>
-                    <span className="r-line line-flash" />
-                    <span>Траєкторія Flash (жовтий)</span>
-                  </li>
-                  <li>
-                    <span className="r-line line-molotov" />
-                    <span>Траєкторія Molotov (помаранчевий)</span>
-                  </li>
-                  <li>
-                    <span className="r-line line-he" />
-                    <span>Траєкторія HE (червоний) · ○ відскоки</span>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="radar-stats-card">
-                <h4 className="radar-side-title">
-                  Кілфід раунду R{activeRoundReplay.roundNumber}
+            <div className="radar-stats-card killfeed-panel">
+              <div className="killfeed-head">
+                <h4 className="radar-side-title killfeed-title">
+                  Кілфід R{activeRoundReplay.roundNumber}
                 </h4>
-                {activeRoundReplay.kills?.length === 0 ? (
-                  <p className="radar-fallback-note">У цьому раунді кілів не зафіксовано.</p>
-                ) : (
-                  <div className="replay-killfeed">
-                    {(activeRoundReplay.kills || []).map((k, idx) => {
-                      const happened = k.timeSeconds <= currentTime;
-                      const isTargetInvolved =
-                        k.attackerSteamId === targetSteamId || k.victimSteamId === targetSteamId;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          className={`kf-row ${happened ? 'happened' : 'upcoming'} ${
-                            isTargetInvolved ? 'target-row' : ''
-                          }`}
-                          onClick={() => {
-                            setIsPlaying(false);
-                            setCurrentTime(Math.max(0, k.timeSeconds - 0.25));
-                          }}
-                          title="Натисніть, щоб перейти до моменту кілу"
-                        >
-                          <span className="kf-time mono">{formatClock(k.timeSeconds)}</span>
-                          <span className="kf-text">
-                            <span className={`kf-name side-text-${(k.attackerTeam || '').toLowerCase()}`}>
-                              {k.attackerName}
-                            </span>
-                            <span className="kf-weapon mono">
-                              [{k.weapon}
-                              {k.isHeadshot ? ' HS' : ''}]
-                            </span>
-                            <span className={`kf-name side-text-${(k.victimTeam || '').toLowerCase()}`}>
-                              {k.victimName}
-                            </span>
-                            {k.isTrade && <span className="kf-tag">TRADE</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="radar-legend-card">
-                <h4 className="radar-side-title">Легенда радару</h4>
-                <ul className="radar-legend-list">
-                  <li>
-                    <span className="r-dot kill" />
-                    <span>Кіл гравця (жовтий центр — Headshot)</span>
-                  </li>
-                  <li>
-                    <span className="r-dot death" />
-                    <span>Смерть гравця (після 25с)</span>
-                  </li>
-                  <li>
-                    <span className="r-dot early-death" />
-                    <span>Рання смерть (&lt;25с, пульсуючий контур)</span>
-                  </li>
-                  <li>
-                    <span className="r-line line-he" />
-                    <span>Вектор пострілу при наведенні на точку</span>
-                  </li>
-                </ul>
+                <button
+                  type="button"
+                  className={`live-toggle-btn mono ${liveOnlyKillfeed ? 'active' : ''}`}
+                  onClick={() => setLiveOnlyKillfeed((v) => !v)}
+                  title="Показувати лише вбивства, які вже відбулися до поточного часу"
+                >
+                  ● Тільки live
+                </button>
               </div>
 
-              <div className="radar-stats-card">
-                <h4 className="radar-side-title">Зведення по точках</h4>
-                <div className="radar-stat-row">
-                  <span>Показано маркерів</span>
-                  <strong className="mono">{projectedOverviewMarkers.length}</strong>
+              {visibleKillfeed.length === 0 ? (
+                <p className="radar-fallback-note">
+                  {liveOnlyKillfeed
+                    ? 'До цього моменту раунду ще не було вбивств.'
+                    : 'У цьому раунді кілів не зафіксовано.'}
+                </p>
+              ) : (
+                <div className="replay-killfeed cs2-killfeed">
+                  {visibleKillfeed.map((k, idx) => {
+                    const delta = currentTime - k.timeSeconds;
+                    const happened = delta >= 0;
+                    const isFresh = happened && delta <= KILLFEED_FRESH_WINDOW_SECONDS;
+                    const isTargetInvolved =
+                      k.attackerSteamId === targetSteamId || k.victimSteamId === targetSteamId;
+
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={[
+                          'kf-row',
+                          'cs2-kf-row',
+                          happened ? 'happened' : 'upcoming',
+                          isFresh ? 'fresh-kill' : '',
+                          isTargetInvolved ? 'target-row' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        onClick={() => {
+                          setCurrentTime(Math.max(0, k.timeSeconds - 2.5));
+                          setIsPlaying(true);
+                        }}
+                        title="Перемотати за 2.5с до цього вбивства"
+                      >
+                        <div className="kf-meta-row">
+                          <span className="kf-time mono">{formatClock(k.timeSeconds)}</span>
+                          <div className="kf-badges">
+                            {k.isHeadshot && <span className="kf-hs mono">HS</span>}
+                            {k.isTrade && <span className="kf-tag mono">TRADE</span>}
+                            {k.isFlashAssisted && <span className="kf-flash mono">✦</span>}
+                          </div>
+                        </div>
+
+                        <div className="kf-duel-line">
+                          <span className={`kf-name side-text-${(k.attackerTeam || '').toLowerCase()}`}>
+                            {k.attackerName}
+                          </span>
+                          <span className="kf-weapon mono">{k.weapon}</span>
+                          <span className={`kf-name side-text-${(k.victimTeam || '').toLowerCase()}`}>
+                            {k.victimName}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="radar-stat-row">
-                  <span>Кіли на радарі</span>
-                  <strong className="mono text-good">{overviewCounts.kills}</strong>
-                </div>
-                <div className="radar-stat-row">
-                  <span>Смерті на радарі</span>
-                  <strong className="mono text-danger">{overviewCounts.deaths}</strong>
-                </div>
-                <div className="radar-stat-row">
-                  <span>Ранні смерті (&lt;25с)</span>
-                  <strong className="mono text-danger">{overviewCounts.earlyDeaths}</strong>
-                </div>
-                {!mapConfig && (
-                  <p className="radar-fallback-note">
-                    Для карти <code className="mono">{mapName || 'Unknown'}</code> застосовано автоматичну тактичну сітку координат.
-                  </p>
-                )}
+              )}
+
+              <p className="killfeed-hint">
+                Клік по події перемотує реплей за 2.5с до дуелі.
+              </p>
+            </div>
+          ) : (
+            <div className="radar-stats-card">
+              <h4 className="radar-side-title">Зведення по точках</h4>
+              <div className="radar-stat-row">
+                <span>Показано маркерів</span>
+                <strong className="mono">{projectedOverviewMarkers.length}</strong>
               </div>
-            </>
+              <div className="radar-stat-row">
+                <span>Кіли на радарі</span>
+                <strong className="mono text-good">{overviewCounts.kills}</strong>
+              </div>
+              <div className="radar-stat-row">
+                <span>Смерті на радарі</span>
+                <strong className="mono text-danger">{overviewCounts.deaths}</strong>
+              </div>
+              <div className="radar-stat-row">
+                <span>Ранні смерті (&lt;25с)</span>
+                <strong className="mono text-danger">{overviewCounts.earlyDeaths}</strong>
+              </div>
+              {!mapConfig && (
+                <p className="radar-fallback-note">
+                  Для карти <code className="mono">{mapName || 'Unknown'}</code> застосовано автоматичну тактичну сітку координат.
+                </p>
+              )}
+            </div>
           )}
         </aside>
       </div>

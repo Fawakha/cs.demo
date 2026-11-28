@@ -693,12 +693,33 @@ public sealed class DemoParserService
 
         void CaptureReplaySnapshot(RoundAccumulator round, bool force = false)
         {
-            if (round.Finalized || !round.FreezeEndGameTime.HasValue)
+            if (round.Finalized)
+            {
+                return;
+            }
+
+            if (demo.GameRules.WarmupPeriod)
             {
                 return;
             }
 
             var now = demo.CurrentGameTime.Value;
+
+            // On FACEIT / post-knife Round 1, RoundFreezeEnd may precede RoundAnnounceMatchStart or be skipped.
+            // Auto-initialize FreezeEndGameTime as soon as FreezePeriod is over (or on forced snapshot).
+            if (!round.FreezeEndGameTime.HasValue)
+            {
+                if (demo.GameRules.FreezePeriod && !force)
+                {
+                    return;
+                }
+
+                var rulesRoundStart = demo.GameRules.RoundStartTime.Value;
+                round.FreezeEndGameTime = (rulesRoundStart > 0f && rulesRoundStart <= now)
+                    ? rulesRoundStart
+                    : now;
+            }
+
             if (!force && round.LastSnapshotGameTime.HasValue && (now - round.LastSnapshotGameTime.Value) < SnapshotIntervalSeconds)
             {
                 return;
@@ -949,8 +970,26 @@ public sealed class DemoParserService
         demo.Source1GameEvents.RoundAnnounceMatchStart += _ =>
         {
             matchLive = true;
-            ResetMatchState();
-            StartNewRound();
+
+            // Preserve active clean Round 1 if RoundStart/RoundFreezeEnd already opened it (common on FACEIT demos)
+            var isCleanActiveRound1 = completedRounds.Count == 0
+                && currentRound is not null
+                && !currentRound.HasEnded
+                && currentRound.Events.Count == 0
+                && currentRound.ReplayKills.Count == 0
+                && currentRound.Damage == 0;
+
+            if (!isCleanActiveRound1)
+            {
+                ResetMatchState();
+                StartNewRound();
+            }
+
+            if (currentRound is not null && !demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod)
+            {
+                currentRound.FreezeEndGameTime ??= demo.CurrentGameTime.Value;
+                CaptureReplaySnapshot(currentRound, force: true);
+            }
         };
 
         demo.Source1GameEvents.RoundStart += _ =>
@@ -968,6 +1007,7 @@ public sealed class DemoParserService
             if (currentRound is not null
                 && !currentRound.HasEnded
                 && currentRound.Events.Count == 0
+                && currentRound.ReplayKills.Count == 0
                 && currentRound.Damage == 0
                 && completedRounds.Count == 0)
             {
@@ -975,6 +1015,11 @@ public sealed class DemoParserService
                 if (lastKnownSide is CSTeamNumber.Terrorist or CSTeamNumber.CounterTerrorist)
                 {
                     currentRound.PlayerSide = lastKnownSide;
+                }
+                if (!demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod)
+                {
+                    currentRound.FreezeEndGameTime ??= demo.CurrentGameTime.Value;
+                    CaptureReplaySnapshot(currentRound, force: true);
                 }
                 return;
             }
@@ -1988,10 +2033,18 @@ public sealed class DemoParserService
             await reader.StartReadingAsync(cancellationToken);
             while (await reader.MoveNextAsync(cancellationToken))
             {
-                if (currentRound is not null && IsLivePlay())
+                if (IsLivePlay())
                 {
-                    SampleActiveProjectiles(currentRound);
-                    CaptureReplaySnapshot(currentRound);
+                    if (currentRound is null && !demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod)
+                    {
+                        currentRound = StartNewRound();
+                    }
+
+                    if (currentRound is not null)
+                    {
+                        SampleActiveProjectiles(currentRound);
+                        CaptureReplaySnapshot(currentRound);
+                    }
                 }
             }
         }
