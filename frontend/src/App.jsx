@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { analyzeDemo } from './api/demoApi.js';
 import { MOCK_DEMO_ANALYSIS } from './data/mockDemoData.js';
 import AnalysisForm from './components/AnalysisForm.jsx';
@@ -6,9 +6,12 @@ import MetricCards from './components/MetricCards.jsx';
 import TopWeapons from './components/TopWeapons.jsx';
 import RadarMap from './components/RadarMap.jsx';
 import UtilityPanel from './components/UtilityPanel.jsx';
+import YouVsTeamPanel from './components/YouVsTeamPanel.jsx';
 import RoundsTimeline from './components/RoundsTimeline.jsx';
 
 export default function App() {
+  const radarSectionRef = useRef(null);
+
   const [analysis, setAnalysis] = useState(null);
   const [isMockMode, setIsMockMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -89,6 +92,25 @@ export default function App() {
         ? grenade.throwTimeSeconds
         : Math.max(0, det - 1.2);
     setJumpRequest({ time: throwSec, autoPlay: false, seq: Date.now() });
+    radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleInspectIncident = (roundNumber, timeSeconds) => {
+    const replays = analysis?.roundReplays || [];
+    const exactMatch = replays.find((r) => r.roundNumber === roundNumber);
+    const targetRound = exactMatch?.roundNumber ?? pickDefaultRound(analysis);
+
+    setSelectedRound(targetRound);
+    setHoveredGrenadeId(null);
+    setPinnedGrenadeId(null);
+
+    const rewindSeconds = Math.max(0, (timeSeconds ?? 0) - 3.0);
+    setJumpRequest({
+      time: rewindSeconds,
+      autoPlay: true,
+      seq: Date.now(),
+    });
+    radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   const activeHighlightedGrenadeId = hoveredGrenadeId || pinnedGrenadeId;
@@ -140,7 +162,7 @@ export default function App() {
             <div className="loading-pulse" />
             <h3>
               {uploadProgress?.phase === 'parsing'
-                ? 'Читаємо тіки, траєкторії та гранати CS2...'
+                ? 'Читаємо тіки, траєкторії, гранати та помилки команди...'
                 : `Завантажуємо .dem файл (${uploadProgress?.percent ?? 0}%)...`}
             </h3>
             <p className="panel-subtitle">
@@ -152,6 +174,13 @@ export default function App() {
         {!isLoading && analysis && (
           <div className="dashboard-stack">
             <MetricCards data={analysis} isMockMode={isMockMode} />
+
+            <YouVsTeamPanel
+              personalAnalysis={analysis.personalAnalysis}
+              teamAnalysis={analysis.teamAnalysis}
+              matchVerdict={analysis.matchVerdict}
+              onInspectIncident={handleInspectIncident}
+            />
 
             <div className="dashboard-grid">
               <TopWeapons weapons={analysis.topWeapons} />
@@ -200,20 +229,22 @@ export default function App() {
               </section>
             </div>
 
-            <RadarMap
-              mapName={analysis.mapName}
-              targetSteamId={analysis.steamId}
-              radarEvents={analysis.radarEvents || []}
-              roundReplays={analysis.roundReplays || []}
-              selectedRound={selectedRoundReplay?.roundNumber ?? null}
-              onSelectRound={handleSelectRound}
-              jumpRequest={jumpRequest}
-              highlightedGrenadeId={activeHighlightedGrenadeId}
-              onClearHighlightedGrenade={() => {
-                setHoveredGrenadeId(null);
-                setPinnedGrenadeId(null);
-              }}
-            />
+            <div ref={radarSectionRef}>
+              <RadarMap
+                mapName={analysis.mapName}
+                targetSteamId={analysis.steamId}
+                radarEvents={analysis.radarEvents || []}
+                roundReplays={analysis.roundReplays || []}
+                selectedRound={selectedRoundReplay?.roundNumber ?? null}
+                onSelectRound={handleSelectRound}
+                jumpRequest={jumpRequest}
+                highlightedGrenadeId={activeHighlightedGrenadeId}
+                onClearHighlightedGrenade={() => {
+                  setHoveredGrenadeId(null);
+                  setPinnedGrenadeId(null);
+                }}
+              />
+            </div>
 
             <UtilityPanel
               summary={analysis.summary}
@@ -247,9 +278,9 @@ export default function App() {
               </div>
               <div className="onboarding-card">
                 <span className="step-num mono">03</span>
-                <h4>Дивіться 2D-реплей і траєкторії гранат</h4>
+                <h4>Розбір «Ти vs Команда» + 2D-реплей</h4>
                 <p>
-                  Аналізуйте пораундовий 2D-реплей на офіційних картах CS2, дуги польоту гранат із відскоками, Open Duels та ранні смерті &lt;25с.
+                  Оцінюйте контр-стрейф, особисті помилки й командні провали, та клікайте по інцидентах для миттєвого переходу в 2D-реплей.
                 </p>
               </div>
             </div>

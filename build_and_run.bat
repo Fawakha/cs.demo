@@ -5,7 +5,7 @@ set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 
 echo ============================================
-echo   CS2DemoPulse - Build ^& Run (Single-File)
+echo   CS2DemoPulse - Build ^& Run (System Tray)
 echo ============================================
 
 echo [1/4] Stopping running CS2DemoPulse.Api.exe (if any)...
@@ -21,9 +21,9 @@ if errorlevel 1 (
 )
 popd
 
-echo [3/4] Publishing self-contained .NET executable...
+echo [3/4] Publishing self-contained Windows Tray executable...
 pushd "%ROOT_DIR%\backend"
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o ./publish
+dotnet publish -c Release -r win-x64 --self-contained true -p:EnableTray=true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -o ./publish
 if errorlevel 1 (
     popd
     echo [ERROR] Backend publish failed!
@@ -31,8 +31,8 @@ if errorlevel 1 (
 )
 popd
 
-echo [4/4] Starting backend\publish\CS2DemoPulse.Api.exe...
+echo [4/4] Starting backend\publish\CS2DemoPulse.Api.exe (in System Tray)...
 start "CS2DemoPulse" /D "%ROOT_DIR%\backend\publish" "%ROOT_DIR%\backend\publish\CS2DemoPulse.Api.exe"
 
-echo Done! CS2DemoPulse is starting at http://localhost:5055
+echo Done! CS2DemoPulse is running in Windows System Tray at http://localhost:5055
 endlocal

@@ -28,6 +28,83 @@ public sealed class DemoAnalysisResponse
     public List<RoundBreakdown> Rounds { get; set; } = new();
     public List<RadarEvent> RadarEvents { get; set; } = new();
     public List<RoundReplayData> RoundReplays { get; set; } = new();
+    public PersonalAnalysis PersonalAnalysis { get; set; } = new();
+    public TeamAnalysis TeamAnalysis { get; set; } = new();
+    public MatchVerdict MatchVerdict { get; set; } = new();
+}
+
+public sealed class PersonalAnalysis
+{
+    public double CounterStrafeAccuracyPercent { get; set; }
+    public int TotalTrackedShots { get; set; }
+    public int CounterStrafedShots { get; set; }
+    public int RunningShots { get; set; }
+    public int DiedWithGrenadeInHand { get; set; }
+    public int DiedWhileReloading { get; set; }
+    public int DiedWithUnusedUtilityCount { get; set; }
+    public int UnusedUtilityTotalValue { get; set; }
+    public int SelfFlashCount { get; set; }
+    public int DryEarlyDeathCount { get; set; }
+    public MultiKillBreakdown MultiKillRounds { get; set; } = new();
+    public int ClutchesAttempted { get; set; }
+    public int ClutchesWon { get; set; }
+    public List<ClutchAttemptInfo> ClutchDetails { get; set; } = new();
+    public SkillProfile SkillProfile { get; set; } = new();
+    public List<AnalysisIncident> PersonalMistakes { get; set; } = new();
+}
+
+public sealed class MultiKillBreakdown
+{
+    public int TwoKills { get; set; }
+    public int ThreeKills { get; set; }
+    public int FourKills { get; set; }
+    public int FiveKills { get; set; }
+    public int Total { get; set; }
+}
+
+public sealed class ClutchAttemptInfo
+{
+    public int RoundNumber { get; set; }
+    public int EnemiesRemaining { get; set; }
+    public bool Won { get; set; }
+    public double StartSeconds { get; set; }
+}
+
+public sealed class SkillProfile
+{
+    public int AimScore { get; set; }
+    public int PositioningScore { get; set; }
+    public int UtilityScore { get; set; }
+    public int ImpactScore { get; set; }
+}
+
+public sealed class TeamAnalysis
+{
+    public int UntradedDeathsNearTeammate { get; set; }
+    public int TeamFlashedCount { get; set; }
+    public double TeamFlashedTotalSeconds { get; set; }
+    public int DiedWhileTeamFlashedCount { get; set; }
+    public int ThrownAdvantageRoundsCount { get; set; }
+    public int TeamDamageReceived { get; set; }
+    public int TeamKillsReceived { get; set; }
+    public List<AnalysisIncident> TeamIncidents { get; set; } = new();
+}
+
+public sealed class AnalysisIncident
+{
+    public string Id { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public string Severity { get; set; } = "medium";
+    public int RoundNumber { get; set; }
+    public double TimeSeconds { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+}
+
+public sealed class MatchVerdict
+{
+    public List<string> PersonalImprovements { get; set; } = new();
+    public List<string> TeamShortcomings { get; set; } = new();
 }
 
 public sealed class RadarEvent

@@ -2564,6 +2564,262 @@ body {
   font-weight: 700;
 }
 
+/* You vs Team Breakdown Panel */
+.verdict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.verdict-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+}
+
+.verdict-personal {
+  border-left: 3px solid var(--accent-red);
+}
+
+.verdict-team {
+  border-left: 3px solid var(--accent-amber);
+}
+
+.verdict-title {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.verdict-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.yvt-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.yvt-col {
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.yvt-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.yvt-col-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.skill-bars-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.skill-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-bar-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.skill-bar-label {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.skill-bar-score {
+  font-weight: 800;
+  font-size: 0.88rem;
+}
+
+.skill-bar-score small {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.tone-text-good {
+  color: #4ade80;
+}
+
+.tone-text-neutral {
+  color: #fbbf24;
+}
+
+.tone-text-danger {
+  color: #ff4d63;
+}
+
+.skill-fill-good {
+  background: linear-gradient(90deg, #15803d, #22c55e);
+}
+
+.skill-fill-neutral {
+  background: linear-gradient(90deg, #b45309, #f59e0b);
+}
+
+.skill-fill-danger {
+  background: linear-gradient(90deg, #9f1239, #ff2a44);
+}
+
+.yvt-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.yvt-stat-box {
+  min-width: 0;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.yvt-stat-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.yvt-stat-val {
+  font-size: 1.24rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.yvt-stat-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.incident-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.incident-heading {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.incident-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 330px;
+  overflow-y: auto;
+}
+
+.incident-card {
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.incident-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-red);
+  background: var(--bg-elevated);
+}
+
+.incident-card.severity-high {
+  border-left: 3px solid var(--accent-red);
+}
+
+.incident-card.severity-medium {
+  border-left: 3px solid var(--accent-amber);
+}
+
+.incident-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.incident-round {
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.incident-jump {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--accent-red-soft);
+  border: 1px solid var(--border-crimson);
+  color: #fda4af;
+}
+
+.incident-title {
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.incident-desc {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .radar-body {
@@ -2574,6 +2830,11 @@ body {
     max-width: 640px;
     width: 100%;
     margin: 0 auto;
+  }
+
+  .yvt-columns,
+  .verdict-grid {
+    grid-template-columns: 1fr;
   }
 }
 

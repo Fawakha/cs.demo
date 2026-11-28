@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build Windows x64 Single-File EXE
+    name: Build Windows x64 Single-File Tray EXE
     runs-on: windows-latest
 
     steps:
@@ -34,13 +34,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Publish self-contained single-file executable
+      - name: Publish self-contained single-file Windows Tray executable
         working-directory: backend
         run: |
           dotnet publish CS2DemoPulse.Api.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
+            -p:EnableTray=true `
             -p:PublishSingleFile=true `
             -p:IncludeAllContentForSelfExtract=true `
             -p:DebugType=None `
@@ -59,13 +60,13 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            ## CS2DemoPulse — Автономний реліз для Windows (x64)
+            ## CS2DemoPulse — Автономний реліз для Windows (System Tray, x64)
 
-            Не потребує встановлення `.NET` чи `Node.js` — усі файли інтерфейсу вшиті безпосередньо в один виконуваний файл.
+            Не потребує встановлення `.NET` чи `Node.js` і працює тихо у **System Tray (біля годинника)** без зайвого вікна консолі `cmd`.
 
             ### Як запустити
             1. Завантажте **`CS2DemoPulse.exe`** із секції **Assets** нижче.
-            2. Запустіть `CS2DemoPulse.exe` — браузер автоматично відкриється на `http://localhost:5055`.
-            3. Перетягніть `.dem` файл матчу CS2, оберіть свій нік зі списку та переглядайте аналітику й 2D-радар дуелей.
+            2. Запустіть `CS2DemoPulse.exe` — іконка з’явиться в треї, а браузер автоматично відкриється на `http://localhost:5055`.
+            3. ПКМ по іконці в треї → **«Відкрити CS2DemoPulse»** або **«Вихід»**. При повторному запуску `.exe` просто відкривається вже запущений інтерфейс.
           files: |
             release-output/CS2DemoPulse.exe

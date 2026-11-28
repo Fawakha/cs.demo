@@ -4,306 +4,444 @@ using CS2DemoPulse.Api.Services;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
+#if WINDOWS_TRAY
+using System.Drawing;
+using WinForms = System.Windows.Forms;
+#endif
 
-const long maxUploadSizeBytes = 1L * 1024 * 1024 * 1024; // 1 GB
-const string defaultUrl = "http://localhost:5055";
+namespace CS2DemoPulse.Api;
 
-var builder = WebApplication.CreateBuilder(args);
-
-if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"))
-    && !args.Any(a => a.StartsWith("--urls", StringComparison.OrdinalIgnoreCase)))
+internal static class Program
 {
-    builder.WebHost.UseUrls(defaultUrl);
-}
+    private const long MaxUploadSizeBytes = 1L * 1024 * 1024 * 1024; // 1 GB
+    private const string DefaultUrl = "http://localhost:5055";
+    private const string SingleInstanceMutexName = @"Global\CS2DemoPulse_SingleInstance";
 
-builder.WebHost.ConfigureKestrel(options =>
-{
-    options.Limits.MaxRequestBodySize = maxUploadSizeBytes;
-});
-
-builder.Services.Configure<FormOptions>(options =>
-{
-    options.MultipartBodyLengthLimit = maxUploadSizeBytes;
-    options.ValueLengthLimit = int.MaxValue;
-    options.MultipartHeadersLengthLimit = int.MaxValue;
-});
-
-builder.Services.AddSingleton<DemoParserService>();
-
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("FrontendDev", policy =>
+#if WINDOWS_TRAY
+    [STAThread]
+#endif
+    public static int Main(string[] args)
     {
-        policy
-            .WithOrigins(
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-                "http://localhost:4173",
-                "http://127.0.0.1:4173",
-                "http://localhost:3000")
-            .AllowAnyHeader()
-            .AllowAnyMethod();
-    });
-});
-
-var app = builder.Build();
-
-app.UseCors("FrontendDev");
-
-var physicalWwwroot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
-var hasPhysicalWwwroot = Directory.Exists(physicalWwwroot)
-    && File.Exists(Path.Combine(physicalWwwroot, "index.html"));
-
-if (hasPhysicalWwwroot)
-{
-    app.UseDefaultFiles();
-    app.UseStaticFiles();
-}
-else
-{
-    // Fallback to SPA assets embedded directly inside the single-file CS2DemoPulse.exe
-    var assembly = Assembly.GetExecutingAssembly();
-    var resourceMap = assembly
-        .GetManifestResourceNames()
-        .Where(n => n.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
-        .ToDictionary(
-            n => "/" + n["wwwroot/".Length..].Replace('\\', '/'),
-            n => n,
-            StringComparer.OrdinalIgnoreCase);
-
-    var contentTypeProvider = new FileExtensionContentTypeProvider();
-
-    app.Use(async (context, next) =>
-    {
-        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+#if WINDOWS_TRAY
+        using var singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
+        if (!createdNew)
         {
-            var reqPath = context.Request.Path.Value ?? "/";
-            if (!reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            OpenBrowser(DefaultUrl);
+            return 0;
+        }
+#endif
+
+        var app = BuildWebApplication(args);
+
+#if WINDOWS_TRAY
+        return RunWithSystemTray(app);
+#else
+        if (app.Environment.IsProduction() && ShouldAutoOpenBrowser())
+        {
+            app.Lifetime.ApplicationStarted.Register(() => OpenBrowser(DefaultUrl, app.Logger));
+        }
+
+        app.Run();
+        return 0;
+#endif
+    }
+
+    private static WebApplication BuildWebApplication(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"))
+            && !args.Any(a => a.StartsWith("--urls", StringComparison.OrdinalIgnoreCase)))
+        {
+            builder.WebHost.UseUrls(DefaultUrl);
+        }
+
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Limits.MaxRequestBodySize = MaxUploadSizeBytes;
+        });
+
+        builder.Services.Configure<FormOptions>(options =>
+        {
+            options.MultipartBodyLengthLimit = MaxUploadSizeBytes;
+            options.ValueLengthLimit = int.MaxValue;
+            options.MultipartHeadersLengthLimit = int.MaxValue;
+        });
+
+        builder.Services.AddSingleton<DemoParserService>();
+
+        builder.Services.AddCors(options =>
+        {
+            options.AddPolicy("FrontendDev", policy =>
             {
-                var lookupPath = reqPath == "/" ? "/index.html" : reqPath;
-                if (!resourceMap.TryGetValue(lookupPath, out var resourceName)
-                    && !Path.HasExtension(lookupPath))
-                {
-                    resourceMap.TryGetValue("/index.html", out resourceName);
-                    lookupPath = "/index.html";
-                }
+                policy
+                    .WithOrigins(
+                        "http://localhost:5173",
+                        "http://127.0.0.1:5173",
+                        "http://localhost:4173",
+                        "http://127.0.0.1:4173",
+                        "http://localhost:3000")
+                    .AllowAnyHeader()
+                    .AllowAnyMethod();
+            });
+        });
 
-                if (resourceName is not null)
+        var app = builder.Build();
+
+        app.UseCors("FrontendDev");
+
+        var physicalWwwroot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+        var hasPhysicalWwwroot = Directory.Exists(physicalWwwroot)
+            && File.Exists(Path.Combine(physicalWwwroot, "index.html"));
+
+        if (hasPhysicalWwwroot)
+        {
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+        }
+        else
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            var resourceMap = assembly
+                .GetManifestResourceNames()
+                .Where(n => n.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(
+                    n => "/" + n["wwwroot/".Length..].Replace('\\', '/'),
+                    n => n,
+                    StringComparer.OrdinalIgnoreCase);
+
+            var contentTypeProvider = new FileExtensionContentTypeProvider();
+
+            app.Use(async (context, next) =>
+            {
+                if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
                 {
-                    await using var stream = assembly.GetManifestResourceStream(resourceName);
-                    if (stream is not null)
+                    var reqPath = context.Request.Path.Value ?? "/";
+                    if (!reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!contentTypeProvider.TryGetContentType(lookupPath, out var contentType))
+                        var lookupPath = reqPath == "/" ? "/index.html" : reqPath;
+                        if (!resourceMap.TryGetValue(lookupPath, out var resourceName)
+                            && !Path.HasExtension(lookupPath))
                         {
-                            contentType = "application/octet-stream";
+                            resourceMap.TryGetValue("/index.html", out resourceName);
+                            lookupPath = "/index.html";
                         }
 
-                        context.Response.ContentType = contentType;
-                        if (HttpMethods.IsGet(context.Request.Method))
+                        if (resourceName is not null)
                         {
-                            await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+                            await using var stream = assembly.GetManifestResourceStream(resourceName);
+                            if (stream is not null)
+                            {
+                                if (!contentTypeProvider.TryGetContentType(lookupPath, out var contentType))
+                                {
+                                    contentType = "application/octet-stream";
+                                }
+
+                                context.Response.ContentType = contentType;
+                                if (HttpMethods.IsGet(context.Request.Method))
+                                {
+                                    await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+                                }
+                                return;
+                            }
                         }
-                        return;
                     }
                 }
+
+                await next();
+            });
+        }
+
+        app.MapGet("/api/health", () => Results.Ok(new
+        {
+            status = "ok",
+            service = "CS2DemoPulse.Api",
+            parser = "DemoFile.Game.Cs",
+            maxUploadSizeBytes = MaxUploadSizeBytes,
+        }));
+
+        app.MapPost("/api/demo/players", async (
+            [FromForm] IFormFile? demoFile,
+            DemoParserService parserService,
+            CancellationToken cancellationToken) =>
+        {
+            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName);
+            if (validationError is not null)
+            {
+                return validationError;
             }
+
+            var tempFilePath = Path.GetTempFileName();
+            try
+            {
+                await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
+
+                var result = await parserService.GetPlayersAsync(
+                    tempFilePath,
+                    cancellationToken,
+                    displayFileName: originalFileName,
+                    validateExtension: false);
+
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(
+                    title: "Не вдалося зчитати список гравців із .dem файлу.",
+                    detail: ex.Message,
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+            finally
+            {
+                SafeDeleteTempFile(tempFilePath);
+            }
+        })
+        .WithMetadata(new RequestSizeLimitAttribute(MaxUploadSizeBytes))
+        .DisableAntiforgery();
+
+        app.MapPost("/api/demo/analyze", async (
+            [FromForm] IFormFile? demoFile,
+            [FromForm] string? steamId,
+            DemoParserService parserService,
+            CancellationToken cancellationToken) =>
+        {
+            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            if (string.IsNullOrWhiteSpace(steamId)
+                || !ulong.TryParse(steamId.Trim(), out var targetSteamId))
+            {
+                return Results.BadRequest(new
+                {
+                    error = "Некоректний формат SteamID64. Очікується 17-значне число (наприклад, 76561198084219504)."
+                });
+            }
+
+            var tempFilePath = Path.GetTempFileName();
+            try
+            {
+                await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
+
+                var result = await parserService.AnalyzeAsync(
+                    tempFilePath,
+                    targetSteamId,
+                    cancellationToken,
+                    displayFileName: originalFileName,
+                    validateExtension: false);
+
+                return Results.Ok(result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(
+                    title: "Не вдалося розпарсити .dem файл.",
+                    detail: ex.Message,
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+            finally
+            {
+                SafeDeleteTempFile(tempFilePath);
+            }
+        })
+        .WithMetadata(new RequestSizeLimitAttribute(MaxUploadSizeBytes))
+        .DisableAntiforgery();
+
+        if (hasPhysicalWwwroot)
+        {
+            app.MapFallbackToFile("index.html");
         }
 
-        await next();
-    });
-}
-
-static IResult? ValidateUploadedDemo(IFormFile? demoFile, long maxBytes, out string originalFileName)
-{
-    originalFileName = string.Empty;
-
-    if (demoFile is null || demoFile.Length == 0)
-    {
-        return Results.BadRequest(new { error = "Оберіть .dem файл для аналізу." });
+        return app;
     }
 
-    if (demoFile.Length > maxBytes)
+#if WINDOWS_TRAY
+    private static int RunWithSystemTray(WebApplication app)
     {
-        return Results.BadRequest(new { error = "Розмір файлу перевищує максимально дозволений ліміт 1 ГБ." });
-    }
+        WinForms.Application.EnableVisualStyles();
+        WinForms.Application.SetCompatibleTextRenderingDefault(false);
+        WinForms.Application.SetHighDpiMode(WinForms.HighDpiMode.SystemAware);
 
-    originalFileName = Path.GetFileName(demoFile.FileName);
-    if (string.IsNullOrWhiteSpace(originalFileName)
-        || !originalFileName.EndsWith(".dem", StringComparison.OrdinalIgnoreCase))
-    {
-        return Results.BadRequest(new { error = "Підтримуються лише файли з розширенням .dem." });
-    }
+        app.StartAsync().GetAwaiter().GetResult();
 
-    return null;
-}
-
-static async Task SaveTempFileAsync(IFormFile demoFile, string tempFilePath, CancellationToken cancellationToken)
-{
-    await using var tempStream = new FileStream(
-        tempFilePath,
-        FileMode.Create,
-        FileAccess.Write,
-        FileShare.None,
-        bufferSize: 1024 * 64,
-        useAsync: true);
-    await demoFile.CopyToAsync(tempStream, cancellationToken);
-}
-
-static void SafeDeleteTempFile(string tempFilePath)
-{
-    try
-    {
-        if (File.Exists(tempFilePath))
+        var url = app.Urls.FirstOrDefault() ?? DefaultUrl;
+        if (ShouldAutoOpenBrowser())
         {
-            File.Delete(tempFilePath);
+            OpenBrowser(url, app.Logger);
         }
-    }
-    catch
-    {
-        // Ignore cleanup errors for temporary file
-    }
-}
 
-app.MapGet("/api/health", () => Results.Ok(new
-{
-    status = "ok",
-    service = "CS2DemoPulse.Api",
-    parser = "DemoFile.Game.Cs",
-    maxUploadSizeBytes,
-}));
+        using var trayIcon = LoadTrayIcon();
+        using var contextMenu = new WinForms.ContextMenuStrip();
 
-app.MapPost("/api/demo/players", async (
-    [FromForm] IFormFile? demoFile,
-    DemoParserService parserService,
-    CancellationToken cancellationToken) =>
-{
-    var validationError = ValidateUploadedDemo(demoFile, maxUploadSizeBytes, out var originalFileName);
-    if (validationError is not null)
-    {
-        return validationError;
-    }
+        var openItem = new WinForms.ToolStripMenuItem("Відкрити CS2DemoPulse");
+        openItem.Click += (_, _) => OpenBrowser(url, app.Logger);
 
-    var tempFilePath = Path.GetTempFileName();
-    try
-    {
-        await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
+        var exitItem = new WinForms.ToolStripMenuItem("Вихід");
+        exitItem.Click += (_, _) => WinForms.Application.ExitThread();
 
-        var result = await parserService.GetPlayersAsync(
-            tempFilePath,
-            cancellationToken,
-            displayFileName: originalFileName,
-            validateExtension: false);
+        contextMenu.Items.Add(openItem);
+        contextMenu.Items.Add(new WinForms.ToolStripSeparator());
+        contextMenu.Items.Add(exitItem);
 
-        return Results.Ok(result);
-    }
-    catch (ArgumentException ex)
-    {
-        return Results.BadRequest(new { error = ex.Message });
-    }
-    catch (OperationCanceledException)
-    {
-        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem(
-            title: "Не вдалося зчитати список гравців із .dem файлу.",
-            detail: ex.Message,
-            statusCode: StatusCodes.Status500InternalServerError);
-    }
-    finally
-    {
-        SafeDeleteTempFile(tempFilePath);
-    }
-})
-.WithMetadata(new RequestSizeLimitAttribute(maxUploadSizeBytes))
-.DisableAntiforgery();
-
-app.MapPost("/api/demo/analyze", async (
-    [FromForm] IFormFile? demoFile,
-    [FromForm] string? steamId,
-    DemoParserService parserService,
-    CancellationToken cancellationToken) =>
-{
-    var validationError = ValidateUploadedDemo(demoFile, maxUploadSizeBytes, out var originalFileName);
-    if (validationError is not null)
-    {
-        return validationError;
-    }
-
-    if (string.IsNullOrWhiteSpace(steamId)
-        || !ulong.TryParse(steamId.Trim(), out var targetSteamId))
-    {
-        return Results.BadRequest(new
+        using var notifyIcon = new WinForms.NotifyIcon
         {
-            error = "Некоректний формат SteamID64. Очікується 17-значне число (наприклад, 76561198084219504)."
-        });
+            Icon = trayIcon,
+            Text = "CS2DemoPulse — Локальний аналізатор CS2",
+            ContextMenuStrip = contextMenu,
+            Visible = true,
+        };
+
+        notifyIcon.DoubleClick += (_, _) => OpenBrowser(url, app.Logger);
+
+        try
+        {
+            WinForms.Application.Run();
+        }
+        finally
+        {
+            notifyIcon.Visible = false;
+            try
+            {
+                app.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Ignore shutdown exceptions
+            }
+            app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+
+        return 0;
     }
 
-    var tempFilePath = Path.GetTempFileName();
-    try
-    {
-        await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
-
-        var result = await parserService.AnalyzeAsync(
-            tempFilePath,
-            targetSteamId,
-            cancellationToken,
-            displayFileName: originalFileName,
-            validateExtension: false);
-
-        return Results.Ok(result);
-    }
-    catch (KeyNotFoundException ex)
-    {
-        return Results.NotFound(new { error = ex.Message });
-    }
-    catch (ArgumentException ex)
-    {
-        return Results.BadRequest(new { error = ex.Message });
-    }
-    catch (OperationCanceledException)
-    {
-        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem(
-            title: "Не вдалося розпарсити .dem файл.",
-            detail: ex.Message,
-            statusCode: StatusCodes.Status500InternalServerError);
-    }
-    finally
-    {
-        SafeDeleteTempFile(tempFilePath);
-    }
-})
-.WithMetadata(new RequestSizeLimitAttribute(maxUploadSizeBytes))
-.DisableAntiforgery();
-
-if (hasPhysicalWwwroot)
-{
-    app.MapFallbackToFile("index.html");
-}
-
-if (app.Environment.IsProduction()
-    && !string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase)
-    && !string.Equals(Environment.GetEnvironmentVariable("CS2DEMOPULSE_NO_BROWSER"), "true", StringComparison.OrdinalIgnoreCase))
-{
-    app.Lifetime.ApplicationStarted.Register(() =>
+    private static Icon LoadTrayIcon()
     {
         try
         {
-            Process.Start(new ProcessStartInfo(defaultUrl)
+            var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.ico");
+            if (stream is not null)
+            {
+                using (stream)
+                {
+                    return new Icon(stream);
+                }
+            }
+        }
+        catch
+        {
+            // Fall through to executable icon / default icon
+        }
+
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exePath);
+                if (extracted is not null)
+                {
+                    return extracted;
+                }
+            }
+        }
+        catch
+        {
+            // Fall through to default icon
+        }
+
+        return (Icon)SystemIcons.Application.Clone();
+    }
+#endif
+
+    private static bool ShouldAutoOpenBrowser() =>
+        !string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(Environment.GetEnvironmentVariable("CS2DEMOPULSE_NO_BROWSER"), "true", StringComparison.OrdinalIgnoreCase);
+
+    private static void OpenBrowser(string url, ILogger? logger = null)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url)
             {
                 UseShellExecute = true,
             });
         }
         catch (Exception ex)
         {
-            app.Logger.LogWarning(ex, "Не вдалося автоматично відкрити браузер на {Url}", defaultUrl);
+            logger?.LogWarning(ex, "Не вдалося автоматично відкрити браузер на {Url}", url);
         }
-    });
-}
+    }
 
-app.Run();
+    private static IResult? ValidateUploadedDemo(IFormFile? demoFile, long maxBytes, out string originalFileName)
+    {
+        originalFileName = string.Empty;
+
+        if (demoFile is null || demoFile.Length == 0)
+        {
+            return Results.BadRequest(new { error = "Оберіть .dem файл для аналізу." });
+        }
+
+        if (demoFile.Length > maxBytes)
+        {
+            return Results.BadRequest(new { error = "Розмір файлу перевищує максимально дозволений ліміт 1 ГБ." });
+        }
+
+        originalFileName = Path.GetFileName(demoFile.FileName);
+        if (string.IsNullOrWhiteSpace(originalFileName)
+            || !originalFileName.EndsWith(".dem", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.BadRequest(new { error = "Підтримуються лише файли з розширенням .dem." });
+        }
+
+        return null;
+    }
+
+    private static async Task SaveTempFileAsync(IFormFile demoFile, string tempFilePath, CancellationToken cancellationToken)
+    {
+        await using var tempStream = new FileStream(
+            tempFilePath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 1024 * 64,
+            useAsync: true);
+        await demoFile.CopyToAsync(tempStream, cancellationToken);
+    }
+
+    private static void SafeDeleteTempFile(string tempFilePath)
+    {
+        try
+        {
+            if (File.Exists(tempFilePath))
+            {
+                File.Delete(tempFilePath);
+            }
+        }
+        catch
+        {
+            // Ignore cleanup errors for temporary file
+        }
+    }
+}
