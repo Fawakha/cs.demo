@@ -12,7 +12,19 @@ release-output/
 node_modules/
 frontend/node_modules/
 frontend/dist/
+
+# Environment & Secrets
+.env
+.env.*
 frontend/.env.local
+
+# Logs & IDE / OS files
+*.log
+.vs/
+*.user
+Thumbs.db
+.DS_Store
+GEMINI.md
 
 # Demos
 *.dem

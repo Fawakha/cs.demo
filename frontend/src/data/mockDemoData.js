@@ -12,7 +12,7 @@ export const MOCK_DEMO_PLAYERS = [
 ];
 
 export const MOCK_DEMO_ANALYSIS = {
-  filePath: 'D:\\CS2\\replays\\match730_de_mirage_premier.dem',
+  filePath: 'match730_de_mirage_premier.dem',
   steamId: '76561198084219504',
   playerName: 'PulseRifler',
   mapName: 'de_mirage',

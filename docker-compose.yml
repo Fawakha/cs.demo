@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: cs2demopulse
     ports:
-      - "5055:5055"
+      - "127.0.0.1:5055:5055"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:5055
