@@ -1,0 +1,728 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MAP_RADAR_CONFIG } from './RadarMap.jsx';
+import { evaluateTactic } from '../utils/tacticEvaluator.js';
+
+const CANVAS_SIZE = 1024;
+const STRATS_STORAGE_KEY = 'cs2demopulse_saved_strats_v1';
+
+const MAPS = Object.entries(MAP_RADAR_CONFIG).map(([key, cfg]) => ({
+  key,
+  label: cfg.label,
+  scale: cfg.scale,
+}));
+
+const ROLE_PRESETS = ['Entry', 'Support', 'Lurk', 'AWP', 'IGL', 'Anchor'];
+
+const TOOLS = [
+  { key: 'player', label: 'Гравець (1–5)', icon: '●', hint: 'Клік на карті — поставити гравця' },
+  { key: 'arrow', label: 'Стрілка руху', icon: '➜', hint: 'Затисніть і тягніть — маршрут руху' },
+  { key: 'pen', label: 'Олівець', icon: '✎', hint: 'Вільне малювання маршрутів і зон' },
+  { key: 'smoke', label: 'Smoke', icon: '☁', hint: 'Затисніть точку кидка і тягніть до приземлення' },
+  { key: 'flash', label: 'Flash', icon: '✦', hint: 'Затисніть точку кидка і тягніть до спалаху' },
+  { key: 'molotov', label: 'Molotov', icon: '🔥', hint: 'Затисніть точку кидка і тягніть до зони вогню' },
+  { key: 'he', label: 'HE', icon: '✹', hint: 'Затисніть точку кидка і тягніть до вибуху' },
+];
+
+const NADE_STYLES = {
+  smoke: { stroke: '#E2E8F0', label: 'SMOKE', worldRadius: 144 },
+  flash: { stroke: '#FDE047', label: 'FLASH', worldRadius: 72 },
+  molotov: { stroke: '#FB923C', label: 'MOLOTOV', worldRadius: 128 },
+  he: { stroke: '#FF2A44', label: 'HE', worldRadius: 112 },
+};
+
+function drawArrow(ctx, x1, y1, x2, y2, color, isPreview = false) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 6) return;
+
+  const angle = Math.atan2(dy, dx);
+  const headLen = Math.min(24, Math.max(14, len * 0.2));
+
+  ctx.save();
+  ctx.globalAlpha = isPreview ? 0.72 : 0.95;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (isPreview) ctx.setLineDash([8, 6]);
+
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2 - Math.cos(angle) * (headLen * 0.5), y2 - Math.sin(angle) * (headLen * 0.5));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawGrenadeElement(ctx, el, mapScale, isPreview = false) {
+  const style = NADE_STYLES[el.nadeType] || NADE_STYLES.smoke;
+  const { x1, y1, x2, y2, nadeType } = el;
+
+  ctx.save();
+  ctx.globalAlpha = isPreview ? 0.75 : 1;
+
+  // Dashed throw trajectory
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.strokeStyle = style.stroke;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Throw origin dot
+  ctx.beginPath();
+  ctx.arc(x1, y1, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = style.stroke;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#08080A';
+  ctx.stroke();
+
+  // Final grenade effect
+  const radius = Math.max(20, style.worldRadius / Math.max(mapScale, 2));
+
+  if (nadeType === 'smoke') {
+    const grad = ctx.createRadialGradient(x2, y2, radius * 0.15, x2, y2, radius);
+    grad.addColorStop(0, 'rgba(226, 232, 240, 0.76)');
+    grad.addColorStop(0.75, 'rgba(148, 163, 184, 0.58)');
+    grad.addColorStop(1, 'rgba(148, 163, 184, 0)');
+    ctx.beginPath();
+    ctx.arc(x2, y2, radius, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.8)';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  } else if (nadeType === 'molotov') {
+    const grad = ctx.createRadialGradient(x2, y2, radius * 0.1, x2, y2, radius);
+    grad.addColorStop(0, 'rgba(253, 224, 71, 0.8)');
+    grad.addColorStop(0.5, 'rgba(249, 115, 22, 0.65)');
+    grad.addColorStop(0.9, 'rgba(220, 38, 38, 0.45)');
+    grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+    ctx.beginPath();
+    ctx.arc(x2, y2, radius, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = '#FB923C';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (nadeType === 'flash') {
+    const flashR = 24;
+    const grad = ctx.createRadialGradient(x2, y2, 2, x2, y2, flashR);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    grad.addColorStop(0.55, 'rgba(253, 224, 71, 0.7)');
+    grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.beginPath();
+    ctx.arc(x2, y2, flashR, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(x2 + Math.cos(a) * 5, y2 + Math.sin(a) * 5);
+      ctx.lineTo(x2 + Math.cos(a) * 20, y2 + Math.sin(a) * 20);
+      ctx.stroke();
+    }
+  } else if (nadeType === 'he') {
+    const grad = ctx.createRadialGradient(x2, y2, 4, x2, y2, radius);
+    grad.addColorStop(0, 'rgba(255, 42, 68, 0.65)');
+    grad.addColorStop(0.7, 'rgba(255, 42, 68, 0.25)');
+    grad.addColorStop(1, 'rgba(255, 42, 68, 0)');
+    ctx.beginPath();
+    ctx.arc(x2, y2, radius, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = '#FF2A44';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawPlayerMarker(ctx, el) {
+  const isCT = el.side === 'CT';
+  const fill = isCT ? '#38BDF8' : '#F59E0B';
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(el.x, el.y, 17, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#08080A';
+  ctx.stroke();
+
+  ctx.fillStyle = '#08080A';
+  ctx.font = '800 17px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(el.number), el.x, el.y + 1);
+
+  if (el.role) {
+    ctx.font = '700 13px "Inter", sans-serif';
+    ctx.textBaseline = 'top';
+    const textW = ctx.measureText(el.role).width + 12;
+    ctx.fillStyle = 'rgba(8, 8, 10, 0.88)';
+    ctx.fillRect(el.x - textW / 2, el.y + 21, textW, 20);
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(el.x - textW / 2, el.y + 21, textW, 20);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(el.role, el.x, el.y + 24);
+  }
+  ctx.restore();
+}
+
+function loadSavedStrats() {
+  try {
+    const raw = localStorage.getItem(STRATS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function TacticBoard() {
+  const canvasRef = useRef(null);
+
+  const [mapKey, setMapKey] = useState('de_mirage');
+  const [side, setSide] = useState('T');
+  const [activeTool, setActiveTool] = useState('player');
+  const [selectedRole, setSelectedRole] = useState('Entry');
+  const [stratName, setStratName] = useState('');
+  const [elements, setElements] = useState([]);
+  const [draftElement, setDraftElement] = useState(null);
+  const [radarImg, setRadarImg] = useState(null);
+  const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
+  const [saveNotice, setSaveNotice] = useState('');
+
+  const mapConfig = MAP_RADAR_CONFIG[mapKey] || MAP_RADAR_CONFIG.de_mirage;
+
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setRadarImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setRadarImg(null);
+    };
+    img.src = `/radars/${mapKey}.png`;
+    return () => {
+      cancelled = true;
+    };
+  }, [mapKey]);
+
+  // Ctrl+Z keyboard shortcut for Undo
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        if (document.activeElement?.tagName === 'INPUT') return;
+        e.preventDefault();
+        setElements((prev) => prev.slice(0, -1));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const evaluation = useMemo(
+    () => evaluateTactic({ elements, side, mapScale: mapConfig.scale }),
+    [elements, side, mapConfig.scale]
+  );
+
+  // Render canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    if (radarImg) {
+      ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      ctx.fillStyle = 'rgba(8, 8, 10, 0.2)';
+      ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    } else {
+      ctx.fillStyle = '#09090C';
+      ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    }
+
+    const renderList = draftElement ? [...elements, { ...draftElement, _preview: true }] : elements;
+
+    // 1. Freehand strokes
+    for (const el of renderList) {
+      if (el.kind !== 'pen' || !el.points?.length) continue;
+      ctx.save();
+      ctx.strokeStyle = el.color || '#FF2A44';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(el.points[0].x, el.points[0].y);
+      for (let i = 1; i < el.points.length; i++) {
+        ctx.lineTo(el.points[i].x, el.points[i].y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Movement arrows
+    for (const el of renderList) {
+      if (el.kind !== 'arrow') continue;
+      const color = el.side === 'CT' ? '#38BDF8' : '#F59E0B';
+      drawArrow(ctx, el.x1, el.y1, el.x2, el.y2, color, Boolean(el._preview));
+    }
+
+    // 3. Grenades (trajectory + final zone)
+    for (const el of renderList) {
+      if (el.kind !== 'grenade') continue;
+      drawGrenadeElement(ctx, el, mapConfig.scale, Boolean(el._preview));
+    }
+
+    // 4. Players on top
+    for (const el of renderList) {
+      if (el.kind !== 'player') continue;
+      drawPlayerMarker(ctx, el);
+    }
+  }, [elements, draftElement, radarImg, mapConfig.scale]);
+
+  const getCanvasPoint = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: Math.round(((clientX - rect.left) / rect.width) * CANVAS_SIZE),
+      y: Math.round(((clientY - rect.top) / rect.height) * CANVAS_SIZE),
+    };
+  };
+
+  const handlePointerDown = (e) => {
+    const pt = getCanvasPoint(e);
+    if (!pt) return;
+
+    if (activeTool === 'player') {
+      const sameSidePlayers = elements.filter((el) => el.kind === 'player' && el.side === side);
+      const nextNum = (sameSidePlayers.length % 5) + 1;
+      // If already 5 players on this side, replace oldest slot matching nextNum
+      setElements((prev) => {
+        const filtered =
+          sameSidePlayers.length >= 5
+            ? prev.filter((el) => !(el.kind === 'player' && el.side === side && el.number === nextNum))
+            : prev;
+        return [
+          ...filtered,
+          {
+            id: `p-${Date.now()}`,
+            kind: 'player',
+            side,
+            number: nextNum,
+            role: selectedRole.trim(),
+            x: pt.x,
+            y: pt.y,
+          },
+        ];
+      });
+      return;
+    }
+
+    if (activeTool === 'pen') {
+      setDraftElement({
+        id: `pen-${Date.now()}`,
+        kind: 'pen',
+        color: side === 'CT' ? '#38BDF8' : '#FF2A44',
+        points: [pt],
+      });
+      return;
+    }
+
+    if (activeTool === 'arrow') {
+      setDraftElement({
+        id: `arr-${Date.now()}`,
+        kind: 'arrow',
+        side,
+        x1: pt.x,
+        y1: pt.y,
+        x2: pt.x,
+        y2: pt.y,
+      });
+      return;
+    }
+
+    // Grenades (smoke, flash, molotov, he): drag-to-throw
+    setDraftElement({
+      id: `nade-${Date.now()}`,
+      kind: 'grenade',
+      nadeType: activeTool,
+      side,
+      x1: pt.x,
+      y1: pt.y,
+      x2: pt.x,
+      y2: pt.y,
+    });
+  };
+
+  const handlePointerMove = (e) => {
+    if (!draftElement) return;
+    const pt = getCanvasPoint(e);
+    if (!pt) return;
+
+    if (draftElement.kind === 'pen') {
+      const last = draftElement.points[draftElement.points.length - 1];
+      if (Math.hypot(pt.x - last.x, pt.y - last.y) < 4) return;
+      setDraftElement((prev) => ({
+        ...prev,
+        points: [...prev.points, pt],
+      }));
+    } else {
+      setDraftElement((prev) => ({
+        ...prev,
+        x2: pt.x,
+        y2: pt.y,
+      }));
+    }
+  };
+
+  const handlePointerUp = () => {
+    if (!draftElement) return;
+    const finalized = draftElement;
+    setDraftElement(null);
+
+    if (finalized.kind === 'pen' && finalized.points.length < 2) return;
+    if (
+      (finalized.kind === 'arrow' || finalized.kind === 'grenade') &&
+      Math.hypot(finalized.x2 - finalized.x1, finalized.y2 - finalized.y1) < 10
+    ) {
+      return;
+    }
+
+    setElements((prev) => [...prev, finalized]);
+  };
+
+  const handleUndo = () => {
+    setElements((prev) => prev.slice(0, -1));
+  };
+
+  const handleClear = () => {
+    setElements([]);
+    setDraftElement(null);
+  };
+
+  const handleSaveStrat = () => {
+    const title = stratName.trim() || `${mapConfig.label} ${side} Strat #${savedStrats.length + 1}`;
+    const entry = {
+      id: `strat-${Date.now()}`,
+      name: title,
+      mapKey,
+      side,
+      score: evaluation.overallScore,
+      elements,
+      savedAt: new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const next = [entry, ...savedStrats].slice(0, 20);
+    setSavedStrats(next);
+    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
+    setStratName('');
+    setSaveNotice(`Збережено «${title}»`);
+    setTimeout(() => setSaveNotice(''), 2500);
+  };
+
+  const handleLoadStrat = (strat) => {
+    setMapKey(strat.mapKey);
+    setSide(strat.side);
+    setElements(strat.elements || []);
+    setStratName(strat.name);
+  };
+
+  const handleDeleteStrat = (id) => {
+    const next = savedStrats.filter((s) => s.id !== id);
+    setSavedStrats(next);
+    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
+  };
+
+  const handleExportPng = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const link = document.createElement('a');
+    const cleanName = (stratName.trim() || `${mapKey}_${side}_strat`)
+      .replace(/[^a-zA-Z0-9а-яА-ЯіІїЇєЄ_-]/g, '_');
+    link.download = `${cleanName}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
+
+  const currentToolMeta = TOOLS.find((t) => t.key === activeTool) || TOOLS[0];
+  const scoreBars = [
+    { label: 'Баланс Utility', value: evaluation.scores.utilityBalance },
+    { label: 'Спейсінг і Розміни', value: evaluation.scores.spacingTrades },
+    { label: 'Варіативність', value: evaluation.scores.variety },
+    { label: 'Підтримка виходу', value: evaluation.scores.executeSupport },
+  ];
+
+  return (
+    <div className="tactic-board-stack">
+      <section className="panel tactic-panel">
+        <div className="panel-header tactic-header">
+          <div>
+            <div className="radar-title-row">
+              <h2 className="panel-title">Тактична дошка (Strat Maker)</h2>
+              <span className="pill pill-crimson mono">REAL-TIME EVALUATOR</span>
+            </div>
+            <p className="panel-subtitle">{currentToolMeta.hint}</p>
+          </div>
+
+          <div className="tactic-map-pills" role="group" aria-label="Вибір карти">
+            {MAPS.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                className={`traj-pill ${mapKey === m.key ? 'active' : ''}`}
+                onClick={() => setMapKey(m.key)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Tools Toolbar */}
+        <div className="tactic-toolbar">
+          <div className="side-switch" role="group" aria-label="Сторона">
+            <button
+              type="button"
+              className={`side-switch-btn side-btn-t ${side === 'T' ? 'active' : ''}`}
+              onClick={() => setSide('T')}
+            >
+              Атака (T)
+            </button>
+            <button
+              type="button"
+              className={`side-switch-btn side-btn-ct ${side === 'CT' ? 'active' : ''}`}
+              onClick={() => setSide('CT')}
+            >
+              Захист (CT)
+            </button>
+          </div>
+
+          <div className="tool-pills">
+            {TOOLS.map((tool) => (
+              <button
+                key={tool.key}
+                type="button"
+                className={`tool-btn tool-${tool.key} ${activeTool === tool.key ? 'active' : ''}`}
+                onClick={() => setActiveTool(tool.key)}
+              >
+                <span aria-hidden="true">{tool.icon}</span>
+                <span>{tool.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="tactic-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleUndo}
+              disabled={elements.length === 0}
+              title="Скасувати останній елемент (Ctrl+Z)"
+            >
+              ↶ Скасувати
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleClear}
+              disabled={elements.length === 0}
+            >
+              ✕ Очистити
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleExportPng}
+            >
+              ⬇ Експорт PNG
+            </button>
+          </div>
+        </div>
+
+        {activeTool === 'player' && (
+          <div className="role-bar">
+            <span className="role-bar-label">Роль гравця:</span>
+            <div className="role-presets">
+              {ROLE_PRESETS.map((role) => (
+                <button
+                  key={role}
+                  type="button"
+                  className={`traj-pill ${selectedRole === role ? 'active' : ''}`}
+                  onClick={() => setSelectedRole(role)}
+                >
+                  {role}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              className="input role-input"
+              placeholder="Своя роль..."
+              value={selectedRole}
+              onChange={(e) => setSelectedRole(e.target.value.slice(0, 14))}
+            />
+          </div>
+        )}
+
+        {/* Main 2-column Board: Canvas Left + Real-Time Evaluator Right */}
+        <div className="tactic-grid">
+          <div className="tactic-canvas-col">
+            <div className="tactic-canvas-wrap">
+              <canvas
+                ref={canvasRef}
+                width={CANVAS_SIZE}
+                height={CANVAS_SIZE}
+                className="tactic-canvas"
+                onMouseDown={handlePointerDown}
+                onMouseMove={handlePointerMove}
+                onMouseUp={handlePointerUp}
+                onMouseLeave={handlePointerUp}
+              />
+            </div>
+
+            <div className="save-strat-bar">
+              <input
+                type="text"
+                className="input strat-name-input"
+                placeholder="Назва тактики (наприклад, Mirage A Split через Connector)"
+                value={stratName}
+                onChange={(e) => setStratName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleSaveStrat}
+                disabled={elements.length === 0}
+              >
+                Зберегти тактику
+              </button>
+              {saveNotice && <span className="save-notice mono">{saveNotice}</span>}
+            </div>
+          </div>
+
+          {/* Right Panel: Real-time TacticEvaluator + Saved Strats */}
+          <aside className="tactic-evaluator-col">
+            <div className="evaluator-card">
+              <div className="evaluator-score-head">
+                <div>
+                  <span className="yvt-stat-label">Рейтинг тактики</span>
+                  <div className={`eval-status-badge tone-${evaluation.statusTone}`}>
+                    {evaluation.status}
+                  </div>
+                </div>
+                <div className={`eval-big-score mono tone-text-${evaluation.statusTone}`}>
+                  {evaluation.overallScore}
+                  <small>/100</small>
+                </div>
+              </div>
+
+              <div className="eval-bars">
+                {scoreBars.map((b) => {
+                  const tone = b.value >= 75 ? 'good' : b.value >= 50 ? 'neutral' : 'danger';
+                  return (
+                    <div key={b.label} className="skill-bar-item">
+                      <div className="skill-bar-top">
+                        <span className="skill-bar-label">{b.label}</span>
+                        <span className={`skill-bar-score mono tone-text-${tone}`}>
+                          {b.value}
+                        </span>
+                      </div>
+                      <div className="progress-track">
+                        <div
+                          className={`progress-fill skill-fill-${tone}`}
+                          style={{ width: `${Math.max(4, b.value)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {evaluation.pros.length > 0 && (
+                <div className="eval-feedback-group">
+                  <span className="eval-feedback-title text-good">Плюси тактики</span>
+                  <ul className="eval-list eval-pros">
+                    {evaluation.pros.map((p, i) => (
+                      <li key={i}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {evaluation.cons.length > 0 && (
+                <div className="eval-feedback-group">
+                  <span className="eval-feedback-title text-crimson">Слабкі місця та ризики</span>
+                  <ul className="eval-list eval-cons">
+                    {evaluation.cons.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            {savedStrats.length > 0 && (
+              <div className="evaluator-card saved-strats-card">
+                <h4 className="radar-side-title">Збережені тактики ({savedStrats.length})</h4>
+                <div className="saved-strats-list">
+                  {savedStrats.map((s) => (
+                    <div key={s.id} className="saved-strat-row">
+                      <button
+                        type="button"
+                        className="saved-strat-load"
+                        onClick={() => handleLoadStrat(s)}
+                      >
+                        <span className={`side-tag side-${s.side.toLowerCase()}`}>{s.side}</span>
+                        <span className="saved-strat-name">{s.name}</span>
+                        <span className="saved-strat-meta mono">
+                          {MAP_RADAR_CONFIG[s.mapKey]?.label || s.mapKey} · {s.score}/100
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-del-strat"
+                        onClick={() => handleDeleteStrat(s.id)}
+                        title="Видалити тактику"
+                        aria-label="Видалити тактику"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}

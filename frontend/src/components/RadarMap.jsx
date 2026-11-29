@@ -826,18 +826,37 @@ export default function RadarMap({
           ctx.restore();
         }
 
-        if (p.isFlashed) {
+        const r = isTarget ? 10.5 : 9;
+
+        // Shrinking dashed white flash countdown arc synced with BlindEvents
+        let activeBlind = null;
+        let maxRemaining = 0;
+        for (const be of activeRoundReplay.blindEvents || []) {
+          if (be.victimSteamId !== p.steamId) continue;
+          const start = be.startTimeSeconds ?? 0;
+          const dur = be.durationSeconds ?? 0;
+          if (dur > 0 && currentTime >= start && currentTime < start + dur) {
+            const rem = start + dur - currentTime;
+            if (rem > maxRemaining) {
+              maxRemaining = rem;
+              activeBlind = { start, dur, rem };
+            }
+          }
+        }
+
+        if (activeBlind) {
+          const progress = Math.max(0, Math.min(1, activeBlind.rem / activeBlind.dur));
           ctx.save();
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 19.5, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-          ctx.lineWidth = 2.5;
           ctx.setLineDash([4, 3]);
+          ctx.arc(pt.x, pt.y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.lineWidth = 2.8;
           ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         }
 
-        const r = isTarget ? 10.5 : 9;
         ctx.save();
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);

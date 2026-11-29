@@ -1372,6 +1372,17 @@ public sealed class DemoParserService
                 blindUntilBySteamId[victim.SteamID] = blindUntil;
             }
 
+            if (currentRound is not null && e.BlindDuration >= 0.3f && victim.SteamID >= MinValidSteamId64)
+            {
+                var blindStartSec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+                currentRound.BlindEvents.Add(new RoundBlindEvent
+                {
+                    VictimSteamId = victim.SteamID.ToString(),
+                    StartTimeSeconds = blindStartSec,
+                    DurationSeconds = Math.Round(e.BlindDuration, 2),
+                });
+            }
+
             // Track self-flash and team-flash on target player
             if (victim.SteamID == targetSteamId && attacker is not null)
             {
@@ -2400,6 +2411,7 @@ public sealed class DemoParserService
                 Frames = r.Frames,
                 Grenades = r.Grenades,
                 Kills = r.ReplayKills,
+                BlindEvents = r.BlindEvents,
             });
         }
 
@@ -2715,6 +2727,7 @@ public sealed class DemoParserService
         public List<ReplayFrame> Frames { get; } = new();
         public List<RoundGrenadeEvent> Grenades { get; } = new();
         public List<RoundReplayKill> ReplayKills { get; } = new();
+        public List<RoundBlindEvent> BlindEvents { get; } = new();
         public List<(double TimeSeconds, ulong VictimSteamId, CSTeamNumber VictimTeam, ulong AttackerSteamId)> RecentDeaths { get; } = new();
         public Dictionary<int, RoundGrenadeEvent> SmokesByEntityId { get; } = new();
         public Dictionary<int, RoundGrenadeEvent> InfernosByEntityId { get; } = new();

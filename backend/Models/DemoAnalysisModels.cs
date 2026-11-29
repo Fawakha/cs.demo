@@ -234,6 +234,14 @@ public sealed class RoundReplayData
     public List<ReplayFrame> Frames { get; set; } = new();
     public List<RoundGrenadeEvent> Grenades { get; set; } = new();
     public List<RoundReplayKill> Kills { get; set; } = new();
+    public List<RoundBlindEvent> BlindEvents { get; set; } = new();
+}
+
+public sealed class RoundBlindEvent
+{
+    public string VictimSteamId { get; set; } = string.Empty;
+    public double StartTimeSeconds { get; set; }
+    public double DurationSeconds { get; set; }
 }
 
 public sealed class ReplayFrame

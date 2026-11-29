@@ -1273,6 +1273,10 @@ function buildMockMirageReplays() {
         { timeSeconds: 32.0, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'CT', attackerX: -910, attackerY: -1280, victimSteamId: t[3].steamId, victimName: t[3].name, victimTeam: 'T', victimX: -720, victimY: -1420, weapon: 'USP-S', isHeadshot: false, isTrade: false, isFlashAssisted: false },
         { timeSeconds: 34.4, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'CT', attackerX: -820, attackerY: -1620, victimSteamId: t[4].steamId, victimName: t[4].name, victimTeam: 'T', victimX: -480, victimY: -1980, weapon: 'USP-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
       ],
+      blindEvents: [
+        { victimSteamId: t[0].steamId, startTimeSeconds: 14.2, durationSeconds: 2.35 },
+        { victimSteamId: ct[1].steamId, startTimeSeconds: 17.5, durationSeconds: 2.1 },
+      ],
     },
     {
       roundNumber: 5,
@@ -1398,6 +1402,10 @@ function buildMockMirageReplays() {
         { timeSeconds: 49.5, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'CT', attackerX: -720, attackerY: -1240, victimSteamId: t[4].steamId, victimName: t[4].name, victimTeam: 'T', victimX: -460, victimY: -1280, weapon: 'M4A1-S', isHeadshot: true, isTrade: false, isFlashAssisted: false },
         { timeSeconds: 54.0, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'CT', attackerX: -540, attackerY: -1820, victimSteamId: t[1].steamId, victimName: t[1].name, victimTeam: 'T', victimX: -190, victimY: -2140, weapon: 'M4A1-S', isHeadshot: false, isTrade: false, isFlashAssisted: false },
       ],
+      blindEvents: [
+        { victimSteamId: t[3].steamId, startTimeSeconds: 26.8, durationSeconds: 2.8 },
+        { victimSteamId: t[2].steamId, startTimeSeconds: 26.8, durationSeconds: 1.85 },
+      ],
     },
     {
       roundNumber: 15,
@@ -1519,6 +1527,10 @@ function buildMockMirageReplays() {
         { timeSeconds: 52.4, attackerSteamId: ct[2].steamId, attackerName: ct[2].name, attackerTeam: 'T', attackerX: -340, attackerY: -1680, victimSteamId: t[2].steamId, victimName: t[2].name, victimTeam: 'CT', victimX: -1180, victimY: -1840, weapon: 'AWP', isHeadshot: false, isTrade: true, isFlashAssisted: false },
         { timeSeconds: 56.2, attackerSteamId: ct[0].steamId, attackerName: ct[0].name, attackerTeam: 'T', attackerX: 160, attackerY: -2060, victimSteamId: t[1].steamId, victimName: t[1].name, victimTeam: 'CT', victimX: -660, victimY: -1940, weapon: 'AK-47', isHeadshot: false, isTrade: false, isFlashAssisted: false },
         { timeSeconds: 58.1, attackerSteamId: ct[3].steamId, attackerName: ct[3].name, attackerTeam: 'T', attackerX: -860, attackerY: -1180, victimSteamId: t[3].steamId, victimName: t[3].name, victimTeam: 'CT', victimX: -1380, victimY: -1860, weapon: 'AK-47', isHeadshot: true, isTrade: false, isFlashAssisted: false },
+      ],
+      blindEvents: [
+        { victimSteamId: t[4].steamId, startTimeSeconds: 18.4, durationSeconds: 2.65 },
+        { victimSteamId: t[1].steamId, startTimeSeconds: 53.6, durationSeconds: 2.2 },
       ],
     },
   ];

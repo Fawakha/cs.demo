@@ -9,10 +9,12 @@ import UtilityPanel from './components/UtilityPanel.jsx';
 import YouVsTeamPanel from './components/YouVsTeamPanel.jsx';
 import PersonalMistakesPage from './components/PersonalMistakesPage.jsx';
 import RoundsTimeline from './components/RoundsTimeline.jsx';
+import TacticBoard from './components/TacticBoard.jsx';
 
 export default function App() {
   const radarSectionRef = useRef(null);
 
+  const [mainSection, setMainSection] = useState('demo'); // 'demo' | 'tactics'
   const [analysis, setAnalysis] = useState(null);
   const [activePage, setActivePage] = useState('overview'); // 'overview' | 'mistakes'
   const [jumpedFromMistakes, setJumpedFromMistakes] = useState(false);
@@ -148,6 +150,23 @@ export default function App() {
             </div>
           </div>
 
+          <nav className="header-nav" aria-label="Головні розділи">
+            <button
+              type="button"
+              className={`header-nav-btn ${mainSection === 'demo' ? 'active' : ''}`}
+              onClick={() => setMainSection('demo')}
+            >
+              Аналіз демки
+            </button>
+            <button
+              type="button"
+              className={`header-nav-btn ${mainSection === 'tactics' ? 'active' : ''}`}
+              onClick={() => setMainSection('tactics')}
+            >
+              Тактична дошка
+            </button>
+          </nav>
+
           <div className="topbar-status mono">
             <span className="status-dot" />
             <span>LOCAL PARSER ENGINE · CS2</span>
@@ -156,7 +175,11 @@ export default function App() {
       </header>
 
       <main className="main-content">
-        <AnalysisForm
+        {mainSection === 'tactics' ? (
+          <TacticBoard />
+        ) : (
+          <>
+            <AnalysisForm
           onAnalyze={handleAnalyze}
           onLoadMock={handleLoadMock}
           isLoading={isLoading}
@@ -348,6 +371,8 @@ export default function App() {
               </div>
             </div>
           </section>
+        )}
+          </>
         )}
       </main>
     </div>
