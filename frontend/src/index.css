@@ -3056,6 +3056,320 @@ body {
   color: var(--text-muted);
 }
 
+/* Two-Page Refrag Navigation Bar */
+.page-nav-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.page-nav-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.page-nav-tab:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.page-nav-tab.active {
+  background: linear-gradient(135deg, rgba(255, 42, 68, 0.22), rgba(190, 18, 60, 0.26));
+  border-color: var(--accent-red);
+  color: #ffffff;
+  box-shadow: 0 0 20px rgba(255, 42, 68, 0.2);
+}
+
+.page-nav-icon {
+  font-size: 0.95rem;
+  color: var(--accent-red);
+}
+
+.page-nav-tab.active .page-nav-icon {
+  color: #ffffff;
+}
+
+.page-nav-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 42, 68, 0.2);
+  border: 1px solid var(--border-crimson);
+  color: #fda4af;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.page-nav-tab.active .page-nav-badge {
+  background: #ff2a44;
+  border-color: #ff2a44;
+  color: #ffffff;
+}
+
+/* Back to Mistakes pill in RadarMap header */
+.btn-back-mistakes {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-red);
+  background: var(--accent-red-soft);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.btn-back-mistakes:hover {
+  background: var(--accent-red);
+  transform: translateX(-2px);
+}
+
+.btn-compact-cta {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.8rem;
+}
+
+.team-context-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.team-4-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.team-incidents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+/* Dedicated Page 2: Personal Mistakes & Skill */
+.mistakes-page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.skill-bars-row-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.skill-card-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mechanics-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mistake-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mistake-cat-card {
+  text-align: left;
+  padding: 15px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mistake-cat-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.mistake-cat-card.has-danger {
+  border-left: 3px solid var(--accent-red);
+}
+
+.mistake-cat-card.has-amber {
+  border-left: 3px solid var(--accent-amber);
+}
+
+.mistake-cat-card.is-clean {
+  border-left: 3px solid var(--accent-emerald);
+}
+
+.mistake-cat-card.active {
+  border-color: var(--accent-red);
+  background: rgba(255, 42, 68, 0.1);
+  box-shadow: 0 0 0 1px rgba(255, 42, 68, 0.35);
+}
+
+.mistake-cat-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mistake-cat-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.mistake-cat-count {
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.mistake-cat-sub {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.deep-incidents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.deep-incident-card {
+  padding: 15px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.deep-incident-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-red);
+  background: var(--bg-elevated);
+}
+
+.deep-incident-card.severity-high {
+  border-left: 3px solid var(--accent-red);
+}
+
+.deep-incident-card.severity-medium {
+  border-left: 3px solid var(--accent-amber);
+}
+
+.deep-inc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deep-inc-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-watch-radar {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-crimson);
+  background: var(--accent-red-soft);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.btn-watch-radar:hover {
+  background: var(--accent-red);
+}
+
+.deep-inc-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.deep-inc-details {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+/* Training Plan */
+.training-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.training-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 13px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-red);
+}
+
+.training-num {
+  flex-shrink: 0;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--accent-red);
+  margin-top: 2px;
+}
+
+.training-text {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1100px) {
   .radar-body {
@@ -3076,11 +3390,18 @@ body {
   .verdict-grid {
     grid-template-columns: 1fr;
   }
+
+  .mistake-cat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1024px) {
   .kpi-grid,
-  .utility-kpi-grid {
+  .utility-kpi-grid,
+  .team-4-grid,
+  .skill-bars-row-4,
+  .mechanics-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -3094,6 +3415,12 @@ body {
 }
 
 @media (max-width: 720px) {
+  .page-nav-bar,
+  .mistake-cat-grid,
+  .deep-incidents-grid {
+    grid-template-columns: 1fr;
+  }
+
   .topbar-inner,
   .main-content {
     padding-left: 14px;

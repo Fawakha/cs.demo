@@ -51,6 +51,44 @@ public sealed class PersonalAnalysis
     public List<ClutchAttemptInfo> ClutchDetails { get; set; } = new();
     public SkillProfile SkillProfile { get; set; } = new();
     public List<AnalysisIncident> PersonalMistakes { get; set; } = new();
+    public DeepMistakeAnalysis DeepMistakeAnalysis { get; set; } = new();
+}
+
+public sealed class DeepMistakeAnalysis
+{
+    public int BackstabDeathsCount { get; set; }
+    public int GreedyOverpeeksCount { get; set; }
+    public int LostFirstShotDuelsCount { get; set; }
+    public int AntiEcoDeathsCount { get; set; }
+    public int PredictablePositionsCount { get; set; }
+    public double AvgTimeToDamageMs { get; set; }
+    public int EngagementCount { get; set; }
+    public List<DeepMistakeIncident> Incidents { get; set; } = new();
+    public List<PredictableZoneCluster> PredictableZones { get; set; } = new();
+    public List<string> TrainingPlan { get; set; } = new();
+}
+
+public sealed class DeepMistakeIncident
+{
+    public string Id { get; set; } = string.Empty;
+    public int RoundNumber { get; set; }
+    public double TimeSeconds { get; set; }
+    public string Category { get; set; } = string.Empty;
+    public string Severity { get; set; } = "high";
+    public string Title { get; set; } = string.Empty;
+    public string Details { get; set; } = string.Empty;
+    public float? X { get; set; }
+    public float? Y { get; set; }
+}
+
+public sealed class PredictableZoneCluster
+{
+    public string Side { get; set; } = "Unknown";
+    public int DeathCount { get; set; }
+    public List<int> RoundNumbers { get; set; } = new();
+    public float CenterX { get; set; }
+    public float CenterY { get; set; }
+    public string Summary { get; set; } = string.Empty;
 }
 
 public sealed class MultiKillBreakdown

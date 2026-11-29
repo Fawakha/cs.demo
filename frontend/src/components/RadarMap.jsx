@@ -329,6 +329,8 @@ export default function RadarMap({
   jumpRequest = null,
   highlightedGrenadeId = null,
   onClearHighlightedGrenade = null,
+  showBackToMistakes = false,
+  onBackToMistakes = null,
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -1119,6 +1121,15 @@ export default function RadarMap({
             <span className="pill pill-crimson mono">
               {mapConfig ? `${mapConfig.label} (${mapKey})` : mapName || 'Unknown'}
             </span>
+            {showBackToMistakes && onBackToMistakes && (
+              <button
+                type="button"
+                className="btn-back-mistakes"
+                onClick={onBackToMistakes}
+              >
+                ← Назад до моїх помилок
+              </button>
+            )}
           </div>
           <p className="panel-subtitle">
             {viewMode === 'replay'

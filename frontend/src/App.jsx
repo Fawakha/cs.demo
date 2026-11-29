@@ -7,12 +7,16 @@ import TopWeapons from './components/TopWeapons.jsx';
 import RadarMap from './components/RadarMap.jsx';
 import UtilityPanel from './components/UtilityPanel.jsx';
 import YouVsTeamPanel from './components/YouVsTeamPanel.jsx';
+import PersonalMistakesPage from './components/PersonalMistakesPage.jsx';
 import RoundsTimeline from './components/RoundsTimeline.jsx';
 
 export default function App() {
   const radarSectionRef = useRef(null);
 
   const [analysis, setAnalysis] = useState(null);
+  const [activePage, setActivePage] = useState('overview'); // 'overview' | 'mistakes'
+  const [jumpedFromMistakes, setJumpedFromMistakes] = useState(false);
+
   const [isMockMode, setIsMockMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
@@ -51,6 +55,8 @@ export default function App() {
         onProgress: (progress) => setUploadProgress(progress),
       });
       setAnalysis(result);
+      setActivePage('overview');
+      setJumpedFromMistakes(false);
       handleSelectRound(pickDefaultRound(result));
       setJumpRequest(null);
       setIsMockMode(false);
@@ -68,6 +74,8 @@ export default function App() {
   const handleLoadMock = () => {
     setError('');
     setAnalysis(MOCK_DEMO_ANALYSIS);
+    setActivePage('overview');
+    setJumpedFromMistakes(false);
     handleSelectRound(pickDefaultRound(MOCK_DEMO_ANALYSIS));
     setJumpRequest(null);
     setIsMockMode(true);
@@ -95,7 +103,7 @@ export default function App() {
     radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const handleInspectIncident = (roundNumber, timeSeconds) => {
+  const jumpToRadarMoment = (roundNumber, timeSeconds, fromMistakesPage) => {
     const replays = analysis?.roundReplays || [];
     const exactMatch = replays.find((r) => r.roundNumber === roundNumber);
     const targetRound = exactMatch?.roundNumber ?? pickDefaultRound(analysis);
@@ -103,6 +111,8 @@ export default function App() {
     setSelectedRound(targetRound);
     setHoveredGrenadeId(null);
     setPinnedGrenadeId(null);
+    setJumpedFromMistakes(Boolean(fromMistakesPage));
+    setActivePage('overview');
 
     const rewindSeconds = Math.max(0, (timeSeconds ?? 0) - 3.0);
     setJumpRequest({
@@ -110,10 +120,15 @@ export default function App() {
       autoPlay: true,
       seq: Date.now(),
     });
-    radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    // Wait a tick if switching from Page 2 -> Page 1 so radarRef is mounted
+    setTimeout(() => {
+      radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
   };
 
   const activeHighlightedGrenadeId = hoveredGrenadeId || pinnedGrenadeId;
+  const totalMistakesCount = analysis?.personalAnalysis?.deepMistakeAnalysis?.incidents?.length ?? 0;
 
   return (
     <div className="app-shell">
@@ -162,7 +177,7 @@ export default function App() {
             <div className="loading-pulse" />
             <h3>
               {uploadProgress?.phase === 'parsing'
-                ? 'Читаємо тіки, траєкторії, гранати та помилки команди...'
+                ? 'Читаємо тіки, траєкторії, гранати та глибокий аналіз помилок...'
                 : `Завантажуємо .dem файл (${uploadProgress?.percent ?? 0}%)...`}
             </h3>
             <p className="panel-subtitle">
@@ -173,89 +188,137 @@ export default function App() {
 
         {!isLoading && analysis && (
           <div className="dashboard-stack">
-            <MetricCards data={analysis} isMockMode={isMockMode} />
-
-            <YouVsTeamPanel
-              personalAnalysis={analysis.personalAnalysis}
-              teamAnalysis={analysis.teamAnalysis}
-              matchVerdict={analysis.matchVerdict}
-              onInspectIncident={handleInspectIncident}
-            />
-
-            <div className="dashboard-grid">
-              <TopWeapons weapons={analysis.topWeapons} />
-              <section className="panel insights-panel">
-                <div className="panel-header compact">
-                  <div>
-                    <h3 className="panel-title">Пульс таймінгів</h3>
-                    <p className="panel-subtitle">Швидка діагностика позиціонування та перших дуелей</p>
-                  </div>
-                </div>
-
-                <div className="insight-list">
-                  <div className="insight-item">
-                    <span className="insight-label">Середній час смерті</span>
-                    <span className="insight-value mono">
-                      {analysis.summary.avgDeathTimeSeconds !== null &&
-                      analysis.summary.avgDeathTimeSeconds !== undefined
-                        ? `${analysis.summary.avgDeathTimeSeconds.toFixed(1)}с`
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="insight-item">
-                    <span className="insight-label">Ранні смерті (&lt;25с)</span>
-                    <span
-                      className={`insight-value mono ${
-                        analysis.summary.earlyDeathsCount > 0 ? 'text-danger' : 'text-good'
-                      }`}
-                    >
-                      {analysis.summary.earlyDeathsCount} / {analysis.summary.deaths} смертей
-                    </span>
-                  </div>
-                  <div className="insight-item">
-                    <span className="insight-label">Баланс Open Duels</span>
-                    <span className="insight-value mono">
-                      <span className="text-good">+{analysis.summary.openKills}</span> /{' '}
-                      <span className="text-danger">-{analysis.summary.openDeaths}</span>
-                    </span>
-                  </div>
-                  <div className="insight-item">
-                    <span className="insight-label">Файл демки</span>
-                    <span className="insight-file mono" title={analysis.filePath}>
-                      {analysis.filePath.split(/[\\/]/).pop()}
-                    </span>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <div ref={radarSectionRef}>
-              <RadarMap
-                mapName={analysis.mapName}
-                targetSteamId={analysis.steamId}
-                radarEvents={analysis.radarEvents || []}
-                roundReplays={analysis.roundReplays || []}
-                selectedRound={selectedRoundReplay?.roundNumber ?? null}
-                onSelectRound={handleSelectRound}
-                jumpRequest={jumpRequest}
-                highlightedGrenadeId={activeHighlightedGrenadeId}
-                onClearHighlightedGrenade={() => {
-                  setHoveredGrenadeId(null);
-                  setPinnedGrenadeId(null);
+            {/* Prominent Two-Page Navigation Bar */}
+            <nav className="page-nav-bar" aria-label="Навігація по розділах аналізу">
+              <button
+                type="button"
+                className={`page-nav-tab ${activePage === 'overview' ? 'active' : ''}`}
+                onClick={() => {
+                  setActivePage('overview');
+                  setJumpedFromMistakes(false);
                 }}
+              >
+                <span className="page-nav-icon" aria-hidden="true">◎</span>
+                <span className="page-nav-label">Огляд матчу та 2D-радар</span>
+              </button>
+
+              <button
+                type="button"
+                className={`page-nav-tab ${activePage === 'mistakes' ? 'active' : ''}`}
+                onClick={() => {
+                  setActivePage('mistakes');
+                  setJumpedFromMistakes(false);
+                }}
+              >
+                <span className="page-nav-icon" aria-hidden="true">⚡</span>
+                <span className="page-nav-label">Мої помилки та скіл</span>
+                <span className="page-nav-badge mono">{totalMistakesCount}</span>
+              </button>
+            </nav>
+
+            {activePage === 'overview' ? (
+              <>
+                <MetricCards data={analysis} isMockMode={isMockMode} />
+
+                <YouVsTeamPanel
+                  personalAnalysis={analysis.personalAnalysis}
+                  teamAnalysis={analysis.teamAnalysis}
+                  matchVerdict={analysis.matchVerdict}
+                  onInspectIncident={(r, t) => jumpToRadarMoment(r, t, false)}
+                  onOpenPersonalPage={() => {
+                    setActivePage('mistakes');
+                    setJumpedFromMistakes(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+
+                <div className="dashboard-grid">
+                  <TopWeapons weapons={analysis.topWeapons} />
+                  <section className="panel insights-panel">
+                    <div className="panel-header compact">
+                      <div>
+                        <h3 className="panel-title">Пульс таймінгів</h3>
+                        <p className="panel-subtitle">Швидка діагностика позиціонування та перших дуелей</p>
+                      </div>
+                    </div>
+
+                    <div className="insight-list">
+                      <div className="insight-item">
+                        <span className="insight-label">Середній час смерті</span>
+                        <span className="insight-value mono">
+                          {analysis.summary.avgDeathTimeSeconds !== null &&
+                          analysis.summary.avgDeathTimeSeconds !== undefined
+                            ? `${analysis.summary.avgDeathTimeSeconds.toFixed(1)}с`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="insight-item">
+                        <span className="insight-label">Ранні смерті (&lt;25с)</span>
+                        <span
+                          className={`insight-value mono ${
+                            analysis.summary.earlyDeathsCount > 0 ? 'text-danger' : 'text-good'
+                          }`}
+                        >
+                          {analysis.summary.earlyDeathsCount} / {analysis.summary.deaths} смертей
+                        </span>
+                      </div>
+                      <div className="insight-item">
+                        <span className="insight-label">Баланс Open Duels</span>
+                        <span className="insight-value mono">
+                          <span className="text-good">+{analysis.summary.openKills}</span> /{' '}
+                          <span className="text-danger">-{analysis.summary.openDeaths}</span>
+                        </span>
+                      </div>
+                      <div className="insight-item">
+                        <span className="insight-label">Файл демки</span>
+                        <span className="insight-file mono" title={analysis.filePath}>
+                          {analysis.filePath.split(/[\\/]/).pop()}
+                        </span>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+
+                <div ref={radarSectionRef}>
+                  <RadarMap
+                    mapName={analysis.mapName}
+                    targetSteamId={analysis.steamId}
+                    radarEvents={analysis.radarEvents || []}
+                    roundReplays={analysis.roundReplays || []}
+                    selectedRound={selectedRoundReplay?.roundNumber ?? null}
+                    onSelectRound={handleSelectRound}
+                    jumpRequest={jumpRequest}
+                    highlightedGrenadeId={activeHighlightedGrenadeId}
+                    onClearHighlightedGrenade={() => {
+                      setHoveredGrenadeId(null);
+                      setPinnedGrenadeId(null);
+                    }}
+                    showBackToMistakes={jumpedFromMistakes}
+                    onBackToMistakes={() => {
+                      setActivePage('mistakes');
+                      setJumpedFromMistakes(false);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                </div>
+
+                <UtilityPanel
+                  summary={analysis.summary}
+                  selectedRoundReplay={selectedRoundReplay}
+                  selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
+                  highlightedGrenadeId={activeHighlightedGrenadeId}
+                  onHoverGrenade={setHoveredGrenadeId}
+                  onSelectGrenade={handleSelectGrenade}
+                />
+
+                <RoundsTimeline rounds={analysis.rounds} />
+              </>
+            ) : (
+              <PersonalMistakesPage
+                personalAnalysis={analysis.personalAnalysis}
+                onInspectMistake={(r, t) => jumpToRadarMoment(r, t, true)}
               />
-            </div>
-
-            <UtilityPanel
-              summary={analysis.summary}
-              selectedRoundReplay={selectedRoundReplay}
-              selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
-              highlightedGrenadeId={activeHighlightedGrenadeId}
-              onHoverGrenade={setHoveredGrenadeId}
-              onSelectGrenade={handleSelectGrenade}
-            />
-
-            <RoundsTimeline rounds={analysis.rounds} />
+            )}
           </div>
         )}
 
@@ -278,9 +341,9 @@ export default function App() {
               </div>
               <div className="onboarding-card">
                 <span className="step-num mono">03</span>
-                <h4>Розбір «Ти vs Команда» + 2D-реплей</h4>
+                <h4>2D-реплей + Глибокий розбір помилок</h4>
                 <p>
-                  Оцінюйте контр-стрейф, особисті помилки й командні провали, та клікайте по інцидентах для миттєвого переходу в 2D-реплей.
+                  Аналізуйте пораундовий 2D-реплей, 6 категорій особистих помилок (спина, перепік, спрей, анти-еко, TTD) та план тренування.
                 </p>
               </div>
             </div>
