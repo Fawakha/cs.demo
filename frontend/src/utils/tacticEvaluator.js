@@ -41,14 +41,55 @@ function angleDiffDeg(a, b) {
   return diff;
 }
 
+function segmentAngleDeg(a, b) {
+  return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+}
+
+// Backwards-compatible polyline point extractor (supports new `points` and legacy `x1/y1/x2/y2` or `startX/endX`)
+export function getArrowPoints(arrow) {
+  if (!arrow) return [];
+  if (Array.isArray(arrow.points) && arrow.points.length >= 2) {
+    return arrow.points;
+  }
+  const sx = arrow.startX ?? arrow.x1;
+  const sy = arrow.startY ?? arrow.y1;
+  const ex = arrow.endX ?? arrow.x2;
+  const ey = arrow.endY ?? arrow.y2;
+  if (sx != null && sy != null && ex != null && ey != null) {
+    return [
+      { x: sx, y: sy },
+      { x: ex, y: ey },
+    ];
+  }
+  return [];
+}
+
+function getArrowSegments(arrow) {
+  const pts = getArrowPoints(arrow);
+  const segs = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    segs.push({
+      x1: pts[i].x,
+      y1: pts[i].y,
+      x2: pts[i + 1].x,
+      y2: pts[i + 1].y,
+      stageIndex: i,
+      isLastStage: i === pts.length - 2,
+    });
+  }
+  return segs;
+}
+
 function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes, molotovs, hes }) {
   const mapData = MAP_TACTICS_DATA[mapKey];
   if (!mapData) return [];
 
-  // Build geometric activity segments from arrows, pen strokes, and player positions
+  // Build geometric activity segments from EVERY segment of every polyline arrow, pen strokes, and players
   const activitySegments = [];
   for (const a of arrows) {
-    activitySegments.push({ x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 });
+    for (const seg of getArrowSegments(a)) {
+      activitySegments.push(seg);
+    }
   }
   for (const s of strokes) {
     const pts = s.points || [];
@@ -76,7 +117,7 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
   const nuances = [];
   const clearNades = [...molotovs, ...hes];
 
-  // 1. Open Sniper / AWP Sightlines
+  // 1. Open Sniper / AWP Sightlines (checked across every route segment!)
   if (activitySegments.length > 0) {
     for (const line of mapData.sniperLines || []) {
       const exposed =
@@ -115,7 +156,7 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
       }
     }
 
-    // 2. Unchecked Rat Spots / Close Pockets
+    // 2. Unchecked Rat Spots / Close Pockets (checked across every route segment!)
     for (const spot of mapData.ratSpots || []) {
       const routePassesNear = hasActivityNearPoint(spot.x, spot.y, spot.radius + 45);
       if (!routePassesNear) continue;
@@ -172,7 +213,7 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
 
 export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapKey = 'de_mirage' }) {
   const players = elements.filter((el) => el.kind === 'player');
-  const arrows = elements.filter((el) => el.kind === 'arrow');
+  const arrows = elements.filter((el) => el.kind === 'arrow' || el.type === 'arrow');
   const strokes = elements.filter((el) => el.kind === 'pen');
   const grenades = elements.filter((el) => el.kind === 'grenade');
 
@@ -301,32 +342,80 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
   }
   spacingScore = Math.max(0, Math.min(100, Math.round(spacingScore)));
 
-  // 3. Variety / Split / Map Control (0-100)
+  // 3. Variety / Split / Fake / Rotation (full multi-segment polyline analysis!)
   let varietyScore = 30;
-  const movementVectors = arrows.map((a) => ({
-    x1: a.x1,
-    y1: a.y1,
-    x2: a.x2,
-    y2: a.y2,
-    angle: (Math.atan2(a.y2 - a.y1, a.x2 - a.x1) * 180) / Math.PI,
-    origin: { x: a.x1, y: a.y1 },
-  }));
+  const routeProfiles = arrows
+    .map((a) => {
+      const pts = getArrowPoints(a);
+      if (pts.length < 2) return null;
+      const segs = getArrowSegments(a);
+      const segAngles = segs.map((s) =>
+        segmentAngleDeg({ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 })
+      );
+      const totalLengthUnits = segs.reduce(
+        (sum, s) => sum + Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * mapScale,
+        0
+      );
 
-  if (movementVectors.length === 0 && strokes.length === 0) {
+      let maxInternalTurnDeg = 0;
+      for (let i = 0; i < segAngles.length - 1; i++) {
+        maxInternalTurnDeg = Math.max(maxInternalTurnDeg, angleDiffDeg(segAngles[i], segAngles[i + 1]));
+      }
+      if (segAngles.length >= 2) {
+        maxInternalTurnDeg = Math.max(
+          maxInternalTurnDeg,
+          angleDiffDeg(segAngles[0], segAngles[segAngles.length - 1])
+        );
+      }
+
+      return {
+        points: pts,
+        segments: segs,
+        origin: pts[0],
+        destination: pts[pts.length - 1],
+        initialAngle: segAngles[0],
+        finalAngle: segAngles[segAngles.length - 1],
+        maxInternalTurnDeg,
+        totalLengthUnits,
+        isMultiStage: pts.length >= 3,
+      };
+    })
+    .filter(Boolean);
+
+  if (routeProfiles.length === 0 && strokes.length === 0) {
     varietyScore = players.length >= 4 ? 50 : 25;
     cons.push('Намалюйте стрілки руху, щоб задати напрямок виходу, спліту або перетяжок.');
   } else {
-    let maxAngleDiff = 0;
+    let maxFinalAngleDiff = 0;
+    let maxInitialAngleDiff = 0;
     let maxOriginSpreadUnits = 0;
-    for (let i = 0; i < movementVectors.length; i++) {
-      for (let j = i + 1; j < movementVectors.length; j++) {
-        maxAngleDiff = Math.max(maxAngleDiff, angleDiffDeg(movementVectors[i].angle, movementVectors[j].angle));
-        maxOriginSpreadUnits = Math.max(
-          maxOriginSpreadUnits,
-          distPx(movementVectors[i].origin, movementVectors[j].origin) * mapScale
-        );
+    let maxDestSpreadUnits = 0;
+    let hasConvergingSplit = false;
+
+    for (let i = 0; i < routeProfiles.length; i++) {
+      for (let j = i + 1; j < routeProfiles.length; j++) {
+        const rA = routeProfiles[i];
+        const rB = routeProfiles[j];
+        const finalDiff = angleDiffDeg(rA.finalAngle, rB.finalAngle);
+        const initDiff = angleDiffDeg(rA.initialAngle, rB.initialAngle);
+        const originSpread = distPx(rA.origin, rB.origin) * mapScale;
+        const destDist = distPx(rA.destination, rB.destination) * mapScale;
+
+        maxFinalAngleDiff = Math.max(maxFinalAngleDiff, finalDiff);
+        maxInitialAngleDiff = Math.max(maxInitialAngleDiff, initDiff);
+        maxOriginSpreadUnits = Math.max(maxOriginSpreadUnits, originSpread);
+        maxDestSpreadUnits = Math.max(maxDestSpreadUnits, destDist);
+
+        // Two routes approaching a shared target zone from different angles/lanes = true split execute!
+        if (destDist <= 1050 && (finalDiff >= 35 || originSpread >= 680)) {
+          hasConvergingSplit = true;
+        }
       }
     }
+
+    const turningRoutesCount = routeProfiles.filter(
+      (r) => r.isMultiStage && r.maxInternalTurnDeg >= 36 && r.totalLengthUnits >= 500
+    ).length;
 
     let playerSpreadUnits = 0;
     for (let i = 0; i < players.length; i++) {
@@ -335,33 +424,53 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       }
     }
 
-    const hasSplit =
-      (movementVectors.length >= 2 && (maxAngleDiff >= 38 || maxOriginSpreadUnits >= 700)) ||
+    const hasWideSplit =
+      (routeProfiles.length >= 2 &&
+        (maxFinalAngleDiff >= 38 ||
+          maxInitialAngleDiff >= 38 ||
+          maxOriginSpreadUnits >= 700 ||
+          maxDestSpreadUnits >= 1050)) ||
       playerSpreadUnits >= 1300;
 
-    if (hasSplit) {
-      varietyScore = 86 + (movementVectors.length >= 3 ? 10 : 0);
+    if (hasConvergingSplit) {
+      varietyScore = 92 + (turningRoutesCount > 0 ? 8 : routeProfiles.length >= 3 ? 6 : 0);
+      pros.push(
+        side === 'T'
+          ? 'Чіткий спліт-вихід: маршрути сходяться у спільну зону з різних напрямків, розриваючи приціл захисту.'
+          : 'Сильний перехресний сетап захисту з підстраховкою з різних кутів.'
+      );
+    } else if (hasWideSplit) {
+      varietyScore = 84 + (turningRoutesCount > 0 ? 10 : routeProfiles.length >= 3 ? 8 : 0);
       pros.push(
         side === 'T'
           ? 'Варіативна атака (спліт / контроль карти з 2+ напрямків) — розтягує захист.'
           : 'Гнучкий сетап захисту з контролем різних напрямків і ліній перетяжки.'
       );
-    } else if (movementVectors.length >= 2) {
+    } else if (turningRoutesCount > 0) {
+      varietyScore = routeProfiles.length >= 2 ? 78 : 70;
+      pros.push(
+        'Є багатоетапний маршрут із поворотом/ротацією (фейк або зміна вектора) — ускладнює читання тактики.'
+      );
+    } else if (routeProfiles.length >= 2) {
       varietyScore = 54;
       cons.push(
         side === 'T'
-          ? 'Усі стрілки ведуть в один вузький прохід — додайте спліт через мід або люрк для тиску.'
+          ? 'Усі стрілки ведуть в один вузький прохід — додайте спліт через мід, поворот маршруту або люрк.'
           : 'Занадто лінійна розстановка — додайте альтернативний кут або кросфаєр.'
       );
     } else {
       varietyScore = 48;
       if (strokes.length > 0) varietyScore += 12;
-      cons.push('Лише один вектор руху — додайте 2-й напрямок або маршрут підтримки.');
+      cons.push('Лише один прямий вектор руху — додайте 2-й напрямок або продовжіть маршрут поворотом.');
+    }
+
+    if (turningRoutesCount > 0 && (hasConvergingSplit || hasWideSplit)) {
+      pros.push('Багатоетапні маршрути з поворотами додають гнучкості (ротації / фейк-тиск).');
     }
   }
   varietyScore = Math.max(0, Math.min(100, Math.round(varietyScore)));
 
-  // 4. Map-specific Tactical Nuances & Risk Zones
+  // 4. Map-specific Tactical Nuances & Risk Zones (checks EVERY route segment)
   const mapNuances = evaluateMapNuances({
     mapKey,
     players,
@@ -373,35 +482,46 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     hes,
   });
 
-  // 5. Execute Support (flash/molotov/smoke near movement arrows or player zones + map risk adjustment)
+  // 5. Execute Support (check utility coverage across ALL segments of every route!)
   let supportScore = 25;
-  const supportNades = [...flashes, ...molotovs, ...smokes];
+  const supportNades = [...flashes, ...molotovs, ...smokes, ...hes];
+  const allRouteSegments = routeProfiles.flatMap((r) => r.segments);
+
   if (supportNades.length === 0) {
     supportScore = 15;
-  } else if (arrows.length === 0 && players.length === 0) {
+  } else if (allRouteSegments.length === 0 && players.length === 0) {
     supportScore = 50;
   } else {
-    let supportedRoutes = 0;
-    const routesToCheck =
-      arrows.length > 0
-        ? arrows
-        : players.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y }));
+    const segmentsToCheck =
+      allRouteSegments.length > 0
+        ? allRouteSegments
+        : players.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, stageIndex: 0, isLastStage: true }));
 
     const supportRadiusPx = 1150 / Math.max(mapScale, 2);
+    let supportedSegments = 0;
+    let unsupportedFinalLegs = 0;
 
-    for (const route of routesToCheck) {
+    for (const seg of segmentsToCheck) {
       const hasNearbySupport = supportNades.some((g) => {
-        const d = pointToSegmentDist(g.x2, g.y2, route.x1, route.y1, route.x2, route.y2);
+        const d = pointToSegmentDist(g.x2, g.y2, seg.x1, seg.y1, seg.x2, seg.y2);
         return d <= supportRadiusPx;
       });
-      if (hasNearbySupport) supportedRoutes++;
+      if (hasNearbySupport) {
+        supportedSegments++;
+      } else if (seg.stageIndex > 0 && seg.isLastStage) {
+        unsupportedFinalLegs++;
+      }
     }
 
-    const ratio = supportedRoutes / Math.max(routesToCheck.length, 1);
+    const ratio = supportedSegments / Math.max(segmentsToCheck.length, 1);
     supportScore = Math.round(28 + ratio * 52 + (flashes.length > 0 ? 12 : 0) + (molotovs.length > 0 ? 8 : 0));
 
-    if (ratio >= 0.7 && flashes.length > 0) {
-      pros.push('Маршрути виходу підтримані флешками та гранатами у зоні контакту.');
+    if (ratio >= 0.7 && flashes.length > 0 && unsupportedFinalLegs === 0) {
+      pros.push('Усі етапи маршрутів підтримані флешками та гранатами у зоні контакту.');
+    } else if (unsupportedFinalLegs > 0) {
+      cons.push(
+        'Фінальний етап продовженого маршруту йде без підтримки гранат — додайте флеш чи молік у кінцеву зону виходу.'
+      );
     } else if (ratio < 0.5) {
       cons.push('Гранати приземляються далеко від маршрутів гравців — синхронізуйте флешки/моліки з лінією виходу.');
     }

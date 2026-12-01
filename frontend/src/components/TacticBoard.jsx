@@ -3,6 +3,7 @@ import { MAP_RADAR_CONFIG } from './RadarMap.jsx';
 import { evaluateTactic } from '../utils/tacticEvaluator.js';
 
 const CANVAS_SIZE = 1024;
+const SNAP_RADIUS_PX = 26;
 const STRATS_STORAGE_KEY = 'cs2demopulse_saved_strats_v1';
 
 const MAPS = Object.entries(MAP_RADAR_CONFIG).map(([key, cfg]) => ({
@@ -15,7 +16,12 @@ const ROLE_PRESETS = ['Entry', 'Support', 'Lurk', 'AWP', 'IGL', 'Anchor'];
 
 const TOOLS = [
   { key: 'player', label: 'Гравець (1–5)', icon: '●', hint: 'Клік на карті — поставити гравця' },
-  { key: 'arrow', label: 'Стрілка руху', icon: '➜', hint: 'Затисніть і тягніть — маршрут руху' },
+  {
+    key: 'arrow',
+    label: 'Стрілка руху',
+    icon: '➜',
+    hint: 'Тягніть від гравця або кінчика існуючої стрілки, щоб створити чи продовжити ламаний маршрут',
+  },
   { key: 'pen', label: 'Олівець', icon: '✎', hint: 'Вільне малювання маршрутів і зон' },
   { key: 'smoke', label: 'Smoke', icon: '☁', hint: 'Затисніть точку кидка і тягніть до приземлення' },
   { key: 'flash', label: 'Flash', icon: '✦', hint: 'Затисніть точку кидка і тягніть до спалаху' },
@@ -30,36 +36,257 @@ const NADE_STYLES = {
   he: { stroke: '#FF2A44', label: 'HE', worldRadius: 112 },
 };
 
-function drawArrow(ctx, x1, y1, x2, y2, color, isPreview = false) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len = Math.hypot(dx, dy);
-  if (len < 6) return;
+function getSideColor(side) {
+  return side === 'CT' ? '#38BDF8' : '#F59E0B';
+}
 
-  const angle = Math.atan2(dy, dx);
-  const headLen = Math.min(24, Math.max(14, len * 0.2));
+function normalizeElement(el) {
+  if (!el || typeof el !== 'object') return el;
+  if (el.kind === 'arrow' || el.type === 'arrow') {
+    let points = Array.isArray(el.points) && el.points.length >= 2 ? el.points : null;
+    if (!points) {
+      const sx = el.startX ?? el.x1;
+      const sy = el.startY ?? el.y1;
+      const ex = el.endX ?? el.x2;
+      const ey = el.endY ?? el.y2;
+      if (sx != null && sy != null && ex != null && ey != null) {
+        points = [
+          { x: sx, y: sy },
+          { x: ex, y: ey },
+        ];
+      }
+    }
+    if (!points) return el;
+    const normalizedSide = el.side || 'T';
+    return {
+      id: el.id || `arr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'arrow',
+      type: 'arrow',
+      side: normalizedSide,
+      playerId: el.playerId ?? null,
+      playerNumber: el.playerNumber ?? null,
+      color: el.color || getSideColor(normalizedSide),
+      points: points.map((p) => ({ x: p.x, y: p.y })),
+    };
+  }
+  return el;
+}
+
+function drawPolylineArrow(ctx, points, color, options = {}) {
+  const { isPreview = false, previewLastSegment = false, playerNumber = null, hasLinkedPlayer = false } = options;
+  if (!Array.isArray(points) || points.length < 2) return;
+
+  const lastIdx = points.length - 1;
+  const prevPt = points[lastIdx - 1];
+  const endPt = points[lastIdx];
+  const lastDx = endPt.x - prevPt.x;
+  const lastDy = endPt.y - prevPt.y;
+  const lastLen = Math.hypot(lastDx, lastDy);
+  if (points.length === 2 && lastLen < 6) return;
+
+  const lastAngle = Math.atan2(lastDy, lastDx);
+  const headLen = Math.min(24, Math.max(15, lastLen * 0.22));
+  const shortenedEnd =
+    lastLen > headLen * 0.6
+      ? {
+          x: endPt.x - Math.cos(lastAngle) * (headLen * 0.52),
+          y: endPt.y - Math.sin(lastAngle) * (headLen * 0.52),
+        }
+      : prevPt;
+
+  const committedLastIdx = previewLastSegment ? lastIdx - 1 : lastIdx;
 
   ctx.save();
-  ctx.globalAlpha = isPreview ? 0.72 : 0.95;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 4;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  if (isPreview) ctx.setLineDash([8, 6]);
 
+  // 1. Committed polyline body (dark casing + crisp colored line)
+  if (!isPreview && committedLastIdx >= 1) {
+    const drawPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i <= committedLastIdx; i++) {
+        const pt = i === lastIdx && !previewLastSegment ? shortenedEnd : points[i];
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+    };
+
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = '#08080A';
+    ctx.lineWidth = 7;
+    drawPath();
+
+    ctx.globalAlpha = 0.96;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    drawPath();
+  }
+
+  // 2. Preview dashed segment (either whole new draft arrow or newly dragged extension segment)
+  if (isPreview || previewLastSegment) {
+    const segStart = isPreview ? points[0] : prevPt;
+    if (lastLen >= 6) {
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([9, 6]);
+      ctx.beginPath();
+      ctx.moveTo(segStart.x, segStart.y);
+      ctx.lineTo(shortenedEnd.x, shortenedEnd.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  }
+
+  // 3. Directional chevrons on long intermediate segments
+  const segCount = points.length - 1;
+  for (let i = 0; i < segCount - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (segLen < 85) continue;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const chev = 8.5;
+
+    ctx.save();
+    ctx.strokeStyle = '#08080A';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(midX - chev * Math.cos(ang - 0.62), midY - chev * Math.sin(ang - 0.62));
+    ctx.lineTo(midX + 2 * Math.cos(ang), midY + 2 * Math.sin(ang));
+    ctx.lineTo(midX - chev * Math.cos(ang + 0.62), midY - chev * Math.sin(ang + 0.62));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. Waypoint dots on intermediate corners (points[1] .. points[n-2])
+  for (let i = 1; i < lastIdx; i++) {
+    const wp = points[i];
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(wp.x, wp.y, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#08080A';
+    ctx.fill();
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 5. Small origin dot when bound to a player that is no longer present or free route start
+  if (!hasLinkedPlayer && !isPreview) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(points[0].x, points[0].y, playerNumber != null ? 8.5 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#08080A';
+    ctx.stroke();
+    if (playerNumber != null) {
+      ctx.fillStyle = '#08080A';
+      ctx.font = '800 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(playerNumber), points[0].x, points[0].y + 0.5);
+    }
+    ctx.restore();
+  }
+
+  // 6. Crisp arrowhead at final point
+  if (lastLen >= 6) {
+    ctx.save();
+    ctx.globalAlpha = isPreview || previewLastSegment ? 0.82 : 0.98;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#08080A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(endPt.x, endPt.y);
+    ctx.lineTo(
+      endPt.x - headLen * Math.cos(lastAngle - Math.PI / 6),
+      endPt.y - headLen * Math.sin(lastAngle - Math.PI / 6)
+    );
+    ctx.lineTo(
+      endPt.x - headLen * Math.cos(lastAngle + Math.PI / 6),
+      endPt.y - headLen * Math.sin(lastAngle + Math.PI / 6)
+    );
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawSnapIndicator(ctx, snapTarget) {
+  if (!snapTarget) return;
+  const { x, y, kind, color, playerNumber } = snapTarget;
+  const ringR = kind === 'player' ? 24 : 15;
+  const label =
+    kind === 'arrow-end'
+      ? 'Продовжити маршрут'
+      : `Прив'язати до #${playerNumber}`;
+
+  ctx.save();
+  // Soft glowing halo
   ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2 - Math.cos(angle) * (headLen * 0.5), y2 - Math.sin(angle) * (headLen * 0.5));
+  ctx.arc(x, y, ringR + 5, 0, Math.PI * 2);
+  ctx.fillStyle = kind === 'arrow-end' ? 'rgba(255, 42, 68, 0.22)' : 'rgba(255, 255, 255, 0.16)';
+  ctx.fill();
+
+  // Crisp snap ring
+  ctx.beginPath();
+  ctx.arc(x, y, ringR, 0, Math.PI * 2);
+  ctx.strokeStyle = kind === 'arrow-end' ? '#FFFFFF' : color;
+  ctx.lineWidth = 3;
+  if (kind === 'player') ctx.setLineDash([6, 4]);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 12;
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.shadowBlur = 0;
+
+  // Inner dot for arrow endpoint snap
+  if (kind === 'arrow-end') {
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#FF2A44';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+  }
+
+  // Compact tooltip pill
+  ctx.font = '700 13px "Inter", sans-serif';
+  const padX = 10;
+  const pillW = Math.ceil(ctx.measureText(label).width) + padX * 2;
+  const pillH = 24;
+  const pillX = Math.max(8, Math.min(CANVAS_SIZE - pillW - 8, x - pillW / 2));
+  const pillY = y - ringR - 32 > 8 ? y - ringR - 32 : y + ringR + 10;
 
   ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
-  ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
-  ctx.closePath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+  ctx.fillStyle = 'rgba(8, 8, 12, 0.92)';
   ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = kind === 'arrow-end' ? '#FF2A44' : color;
+  ctx.stroke();
+
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
   ctx.restore();
 }
 
@@ -296,7 +523,11 @@ function loadSavedStrats() {
   try {
     const raw = localStorage.getItem(STRATS_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((strat) => ({
+      ...strat,
+      elements: Array.isArray(strat.elements) ? strat.elements.map(normalizeElement) : [],
+    }));
   } catch {
     return [];
   }
@@ -304,6 +535,7 @@ function loadSavedStrats() {
 
 export default function TacticBoard() {
   const canvasRef = useRef(null);
+  const handleUndoRef = useRef(() => {});
 
   const [mapKey, setMapKey] = useState('de_mirage');
   const [side, setSide] = useState('T');
@@ -311,7 +543,9 @@ export default function TacticBoard() {
   const [selectedRole, setSelectedRole] = useState('Entry');
   const [stratName, setStratName] = useState('');
   const [elements, setElements] = useState([]);
+  const [undoStack, setUndoStack] = useState([]);
   const [draftElement, setDraftElement] = useState(null);
+  const [snapTarget, setSnapTarget] = useState(null);
   const [radarImg, setRadarImg] = useState(null);
   const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
   const [saveNotice, setSaveNotice] = useState('');
@@ -321,7 +555,14 @@ export default function TacticBoard() {
 
   useEffect(() => {
     setHoveredNuance(null);
+    setSnapTarget(null);
   }, [mapKey]);
+
+  useEffect(() => {
+    if (activeTool !== 'arrow') {
+      setSnapTarget(null);
+    }
+  }, [activeTool]);
 
   useEffect(() => {
     let cancelled = false;
@@ -338,13 +579,53 @@ export default function TacticBoard() {
     };
   }, [mapKey]);
 
+  const handleUndo = () => {
+    setDraftElement(null);
+    setSnapTarget(null);
+
+    if (undoStack.length > 0) {
+      const lastOp = undoStack[undoStack.length - 1];
+      setUndoStack((prev) => prev.slice(0, -1));
+
+      if (lastOp.kind === 'extend-arrow') {
+        setElements((prev) =>
+          prev.flatMap((el) => {
+            if (el.id !== lastOp.arrowId) return [el];
+            if (Array.isArray(el.points) && el.points.length > 2) {
+              return [{ ...el, points: el.points.slice(0, -1) }];
+            }
+            return [];
+          })
+        );
+        return;
+      }
+
+      if (lastOp.kind === 'add-element') {
+        setElements((prev) => prev.filter((el) => el.id !== lastOp.elementId));
+        return;
+      }
+    }
+
+    // Fallback (e.g. after loading a saved strat from localStorage)
+    setElements((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      if ((last.kind === 'arrow' || last.type === 'arrow') && Array.isArray(last.points) && last.points.length > 2) {
+        return [...prev.slice(0, -1), { ...last, points: last.points.slice(0, -1) }];
+      }
+      return prev.slice(0, -1);
+    });
+  };
+
+  handleUndoRef.current = handleUndo;
+
   // Ctrl+Z keyboard shortcut for Undo
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         if (document.activeElement?.tagName === 'INPUT') return;
         e.preventDefault();
-        setElements((prev) => prev.slice(0, -1));
+        handleUndoRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -364,6 +645,55 @@ export default function TacticBoard() {
       setHoveredNuance(null);
     }
   }, [evaluation.mapNuances, hoveredNuance]);
+
+  const findArrowSnapTarget = (pt, currentElements = elements) => {
+    // 1. Highest priority: endpoint of any existing movement arrow (within ~22px on screen / 26px canvas)
+    let bestArrowSnap = null;
+    let bestArrowDist = SNAP_RADIUS_PX;
+    for (let i = currentElements.length - 1; i >= 0; i--) {
+      const el = currentElements[i];
+      if (el.kind !== 'arrow' && el.type !== 'arrow') continue;
+      if (!Array.isArray(el.points) || el.points.length < 2) continue;
+      const endPt = el.points[el.points.length - 1];
+      const d = Math.hypot(pt.x - endPt.x, pt.y - endPt.y);
+      if (d <= bestArrowDist) {
+        bestArrowDist = d;
+        bestArrowSnap = {
+          kind: 'arrow-end',
+          arrowId: el.id,
+          x: endPt.x,
+          y: endPt.y,
+          side: el.side,
+          color: el.color || getSideColor(el.side),
+          playerId: el.playerId ?? null,
+          playerNumber: el.playerNumber ?? null,
+        };
+      }
+    }
+    if (bestArrowSnap) return bestArrowSnap;
+
+    // 2. Next priority: snap start of a new route to an existing player marker
+    let bestPlayerSnap = null;
+    let bestPlayerDist = SNAP_RADIUS_PX + 4;
+    for (let i = currentElements.length - 1; i >= 0; i--) {
+      const el = currentElements[i];
+      if (el.kind !== 'player') continue;
+      const d = Math.hypot(pt.x - el.x, pt.y - el.y);
+      if (d <= bestPlayerDist) {
+        bestPlayerDist = d;
+        bestPlayerSnap = {
+          kind: 'player',
+          playerId: el.id,
+          playerNumber: el.number,
+          x: el.x,
+          y: el.y,
+          side: el.side,
+          color: getSideColor(el.side),
+        };
+      }
+    }
+    return bestPlayerSnap;
+  };
 
   // Render canvas (animates smoothly only while hovering a map risk nuance)
   useEffect(() => {
@@ -385,7 +715,14 @@ export default function TacticBoard() {
         ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
       }
 
-      const renderList = draftElement ? [...elements, { ...draftElement, _preview: true }] : elements;
+      const activePlayerIds = new Set(
+        elements.filter((el) => el.kind === 'player').map((el) => el.id)
+      );
+
+      const renderList =
+        draftElement && draftElement.kind !== 'arrow-extend'
+          ? [...elements, { ...draftElement, _preview: true }]
+          : elements;
 
       // 1. Freehand strokes
       for (const el of renderList) {
@@ -404,11 +741,22 @@ export default function TacticBoard() {
         ctx.restore();
       }
 
-      // 2. Movement arrows
+      // 2. Multi-segment movement arrows (polylines)
       for (const el of renderList) {
-        if (el.kind !== 'arrow') continue;
-        const color = el.side === 'CT' ? '#38BDF8' : '#F59E0B';
-        drawArrow(ctx, el.x1, el.y1, el.x2, el.y2, color, Boolean(el._preview));
+        if (el.kind !== 'arrow' && el.type !== 'arrow') continue;
+        const color = el.color || getSideColor(el.side);
+        const isBeingExtended =
+          draftElement?.kind === 'arrow-extend' && draftElement.targetArrowId === el.id;
+        const pts = isBeingExtended
+          ? [...el.points, draftElement.toPoint]
+          : el.points;
+
+        drawPolylineArrow(ctx, pts, color, {
+          isPreview: Boolean(el._preview),
+          previewLastSegment: isBeingExtended,
+          playerNumber: el.playerNumber ?? null,
+          hasLinkedPlayer: Boolean(el.playerId && activePlayerIds.has(el.playerId)),
+        });
       }
 
       // 3. Grenades (trajectory + final zone)
@@ -423,7 +771,12 @@ export default function TacticBoard() {
         drawPlayerMarker(ctx, el);
       }
 
-      // 5. Pulsing tactical nuance highlight on top
+      // 5. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
+      if (activeTool === 'arrow' && !draftElement && snapTarget) {
+        drawSnapIndicator(ctx, snapTarget);
+      }
+
+      // 6. Pulsing tactical nuance highlight on top
       if (hoveredNuance) {
         const pulse = (Math.sin(timestamp / 220) + 1) / 2;
         drawNuanceHighlight(ctx, hoveredNuance, pulse);
@@ -435,7 +788,7 @@ export default function TacticBoard() {
     return () => {
       if (animId !== null) cancelAnimationFrame(animId);
     };
-  }, [elements, draftElement, radarImg, mapConfig.scale, hoveredNuance]);
+  }, [elements, draftElement, radarImg, mapConfig.scale, hoveredNuance, snapTarget, activeTool]);
 
   const getCanvasPoint = (e) => {
     const canvas = canvasRef.current;
@@ -456,25 +809,24 @@ export default function TacticBoard() {
     if (activeTool === 'player') {
       const sameSidePlayers = elements.filter((el) => el.kind === 'player' && el.side === side);
       const nextNum = (sameSidePlayers.length % 5) + 1;
+      const newPlayer = {
+        id: `p-${Date.now()}`,
+        kind: 'player',
+        side,
+        number: nextNum,
+        role: selectedRole.trim(),
+        x: pt.x,
+        y: pt.y,
+      };
       // If already 5 players on this side, replace oldest slot matching nextNum
       setElements((prev) => {
         const filtered =
           sameSidePlayers.length >= 5
             ? prev.filter((el) => !(el.kind === 'player' && el.side === side && el.number === nextNum))
             : prev;
-        return [
-          ...filtered,
-          {
-            id: `p-${Date.now()}`,
-            kind: 'player',
-            side,
-            number: nextNum,
-            role: selectedRole.trim(),
-            x: pt.x,
-            y: pt.y,
-          },
-        ];
+        return [...filtered, newPlayer];
       });
+      setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: newPlayer.id }]);
       return;
     }
 
@@ -489,14 +841,46 @@ export default function TacticBoard() {
     }
 
     if (activeTool === 'arrow') {
+      const snap = findArrowSnapTarget(pt);
+      setSnapTarget(null);
+
+      if (snap?.kind === 'arrow-end') {
+        setDraftElement({
+          kind: 'arrow-extend',
+          targetArrowId: snap.arrowId,
+          side: snap.side,
+          color: snap.color,
+          playerId: snap.playerId,
+          playerNumber: snap.playerNumber,
+          fromPoint: { x: snap.x, y: snap.y },
+          toPoint: pt,
+        });
+        return;
+      }
+
+      if (snap?.kind === 'player') {
+        setDraftElement({
+          id: `arr-${Date.now()}`,
+          kind: 'arrow',
+          type: 'arrow',
+          side: snap.side,
+          color: snap.color,
+          playerId: snap.playerId,
+          playerNumber: snap.playerNumber,
+          points: [{ x: snap.x, y: snap.y }, pt],
+        });
+        return;
+      }
+
       setDraftElement({
         id: `arr-${Date.now()}`,
         kind: 'arrow',
+        type: 'arrow',
         side,
-        x1: pt.x,
-        y1: pt.y,
-        x2: pt.x,
-        y2: pt.y,
+        color: getSideColor(side),
+        playerId: null,
+        playerNumber: null,
+        points: [pt, pt],
       });
       return;
     }
@@ -515,9 +899,30 @@ export default function TacticBoard() {
   };
 
   const handlePointerMove = (e) => {
-    if (!draftElement) return;
     const pt = getCanvasPoint(e);
     if (!pt) return;
+
+    if (!draftElement) {
+      if (activeTool === 'arrow') {
+        const nextSnap = findArrowSnapTarget(pt);
+        setSnapTarget((prev) => {
+          if (!prev && !nextSnap) return prev;
+          if (
+            prev &&
+            nextSnap &&
+            prev.kind === nextSnap.kind &&
+            prev.arrowId === nextSnap.arrowId &&
+            prev.playerId === nextSnap.playerId &&
+            prev.x === nextSnap.x &&
+            prev.y === nextSnap.y
+          ) {
+            return prev;
+          }
+          return nextSnap;
+        });
+      }
+      return;
+    }
 
     if (draftElement.kind === 'pen') {
       const last = draftElement.points[draftElement.points.length - 1];
@@ -525,6 +930,16 @@ export default function TacticBoard() {
       setDraftElement((prev) => ({
         ...prev,
         points: [...prev.points, pt],
+      }));
+    } else if (draftElement.kind === 'arrow-extend') {
+      setDraftElement((prev) => ({
+        ...prev,
+        toPoint: pt,
+      }));
+    } else if (draftElement.kind === 'arrow') {
+      setDraftElement((prev) => ({
+        ...prev,
+        points: [prev.points[0], pt],
       }));
     } else {
       setDraftElement((prev) => ({
@@ -540,24 +955,77 @@ export default function TacticBoard() {
     const finalized = draftElement;
     setDraftElement(null);
 
-    if (finalized.kind === 'pen' && finalized.points.length < 2) return;
-    if (
-      (finalized.kind === 'arrow' || finalized.kind === 'grenade') &&
-      Math.hypot(finalized.x2 - finalized.x1, finalized.y2 - finalized.y1) < 10
-    ) {
+    if (finalized.kind === 'pen') {
+      if (finalized.points.length < 2) return;
+      setElements((prev) => [...prev, finalized]);
+      setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: finalized.id }]);
       return;
     }
 
+    if (finalized.kind === 'arrow-extend') {
+      const dist = Math.hypot(
+        finalized.toPoint.x - finalized.fromPoint.x,
+        finalized.toPoint.y - finalized.fromPoint.y
+      );
+      if (dist < 10) return;
+
+      setElements((prev) =>
+        prev.map((el) =>
+          el.id === finalized.targetArrowId
+            ? { ...el, points: [...el.points, finalized.toPoint] }
+            : el
+        )
+      );
+      setUndoStack((prev) => [...prev, { kind: 'extend-arrow', arrowId: finalized.targetArrowId }]);
+      setSnapTarget({
+        kind: 'arrow-end',
+        arrowId: finalized.targetArrowId,
+        x: finalized.toPoint.x,
+        y: finalized.toPoint.y,
+        side: finalized.side,
+        color: finalized.color,
+        playerId: finalized.playerId,
+        playerNumber: finalized.playerNumber,
+      });
+      return;
+    }
+
+    if (finalized.kind === 'arrow') {
+      const [p0, p1] = finalized.points;
+      if (Math.hypot(p1.x - p0.x, p1.y - p0.y) < 10) return;
+      setElements((prev) => [...prev, finalized]);
+      setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: finalized.id }]);
+      setSnapTarget({
+        kind: 'arrow-end',
+        arrowId: finalized.id,
+        x: p1.x,
+        y: p1.y,
+        side: finalized.side,
+        color: finalized.color,
+        playerId: finalized.playerId,
+        playerNumber: finalized.playerNumber,
+      });
+      return;
+    }
+
+    // Grenade
+    if (Math.hypot(finalized.x2 - finalized.x1, finalized.y2 - finalized.y1) < 10) {
+      return;
+    }
     setElements((prev) => [...prev, finalized]);
+    setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: finalized.id }]);
   };
 
-  const handleUndo = () => {
-    setElements((prev) => prev.slice(0, -1));
+  const handlePointerLeave = () => {
+    setSnapTarget(null);
+    handlePointerUp();
   };
 
   const handleClear = () => {
     setElements([]);
+    setUndoStack([]);
     setDraftElement(null);
+    setSnapTarget(null);
   };
 
   const handleSaveStrat = () => {
@@ -583,7 +1051,10 @@ export default function TacticBoard() {
   const handleLoadStrat = (strat) => {
     setMapKey(strat.mapKey);
     setSide(strat.side);
-    setElements(strat.elements || []);
+    setElements((strat.elements || []).map(normalizeElement));
+    setUndoStack([]);
+    setDraftElement(null);
+    setSnapTarget(null);
     setStratName(strat.name);
   };
 
@@ -733,10 +1204,11 @@ export default function TacticBoard() {
                 width={CANVAS_SIZE}
                 height={CANVAS_SIZE}
                 className="tactic-canvas"
+                style={snapTarget ? { cursor: 'pointer' } : undefined}
                 onMouseDown={handlePointerDown}
                 onMouseMove={handlePointerMove}
                 onMouseUp={handlePointerUp}
-                onMouseLeave={handlePointerUp}
+                onMouseLeave={handlePointerLeave}
               />
             </div>
 
