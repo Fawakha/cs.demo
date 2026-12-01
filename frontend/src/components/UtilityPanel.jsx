@@ -70,7 +70,7 @@ export default function UtilityPanel({
           <span className="utility-kpi-value mono text-amber">
             {summary?.enemiesFlashed ?? 0}
           </span>
-          <span className="utility-kpi-sub">Сліпота ≥ 0.4с від ваших флешок</span>
+          <span className="utility-kpi-sub">Ефективна сліпота ≥ 1.5с від ваших флешок</span>
         </div>
 
         <div className="utility-kpi-card">

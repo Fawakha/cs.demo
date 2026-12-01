@@ -242,6 +242,9 @@ public sealed class RoundBlindEvent
     public string VictimSteamId { get; set; } = string.Empty;
     public double StartTimeSeconds { get; set; }
     public double DurationSeconds { get; set; }
+    public double FullBlindDurationSeconds { get; set; }
+    public double EffectiveDurationSeconds { get; set; }
+    public bool IsHalfFlash { get; set; }
 }
 
 public sealed class ReplayFrame

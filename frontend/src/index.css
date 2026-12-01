@@ -3741,6 +3741,141 @@ body {
   color: #fecdd3;
 }
 
+/* Map-specific Tactical Nuances & Risk Zones */
+.nuances-card {
+  gap: 10px;
+}
+
+.nuances-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nuances-title {
+  margin: 0;
+}
+
+.nuances-empty {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.nuances-hint {
+  margin: -4px 0 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.nuances-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nuance-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.nuance-item.nuance-sniper {
+  border-left: 3px solid var(--accent-red);
+}
+
+.nuance-item.nuance-rat {
+  border-left: 3px solid #fb923c;
+}
+
+.nuance-item.nuance-smoke {
+  border-left: 3px solid #38bdf8;
+}
+
+.nuance-item:hover,
+.nuance-item.is-active {
+  transform: translateY(-1px);
+  background: var(--bg-hover);
+}
+
+.nuance-item.nuance-sniper:hover,
+.nuance-item.nuance-sniper.is-active {
+  border-color: var(--accent-red);
+  box-shadow: 0 0 14px rgba(255, 42, 68, 0.24);
+}
+
+.nuance-item.nuance-rat:hover,
+.nuance-item.nuance-rat.is-active {
+  border-color: #fb923c;
+  box-shadow: 0 0 14px rgba(251, 146, 60, 0.24);
+}
+
+.nuance-item.nuance-smoke:hover,
+.nuance-item.nuance-smoke.is-active {
+  border-color: #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.24);
+}
+
+.nuance-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nuance-icon {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.nuance-callout {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.nuance-badge {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.nuance-badge.badge-sniper {
+  background: rgba(255, 42, 68, 0.2);
+  color: #fda4af;
+}
+
+.nuance-badge.badge-rat {
+  background: rgba(251, 146, 60, 0.2);
+  color: #fdba74;
+}
+
+.nuance-badge.badge-smoke {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.nuance-msg {
+  font-size: 0.76rem;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
 .saved-strats-list {
   display: flex;
   flex-direction: column;

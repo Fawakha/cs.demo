@@ -190,6 +190,108 @@ function drawPlayerMarker(ctx, el) {
   ctx.restore();
 }
 
+function drawNuanceHighlight(ctx, nuance, pulse) {
+  if (!nuance) return;
+  const palette =
+    nuance.type === 'sniper'
+      ? { solid: '#FF2A44', rgb: '255, 42, 68', bg: 'rgba(255, 42, 68, 0.22)' }
+      : nuance.type === 'rat'
+        ? { solid: '#FB923C', rgb: '251, 146, 60', bg: 'rgba(251, 146, 60, 0.22)' }
+        : { solid: '#38BDF8', rgb: '56, 189, 248', bg: 'rgba(56, 189, 248, 0.22)' };
+
+  const { x, y } = nuance;
+  ctx.save();
+
+  // For sniper lines, also highlight the exposed sightline corridor
+  if (nuance.type === 'sniper' && nuance.zoneX != null && nuance.zoneY != null) {
+    const zoneR = Math.min(115, (nuance.radius || 95) * 0.72);
+    ctx.beginPath();
+    ctx.arc(nuance.zoneX, nuance.zoneY, zoneR, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${palette.rgb}, ${(0.08 + pulse * 0.08).toFixed(2)})`;
+    ctx.fill();
+    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = `rgba(${palette.rgb}, ${(0.5 + pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(nuance.zoneX, nuance.zoneY);
+    ctx.strokeStyle = `rgba(${palette.rgb}, ${(0.65 + pulse * 0.3).toFixed(2)})`;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (nuance.radius) {
+    // Highlight danger/smoke radius softly
+    ctx.beginPath();
+    ctx.arc(x, y, Math.min(82, nuance.radius * 0.85), 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${palette.rgb}, ${(0.08 + pulse * 0.08).toFixed(2)})`;
+    ctx.fill();
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = `rgba(${palette.rgb}, ${(0.45 + pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Outer expanding pulse ring
+  const outerR = 22 + pulse * 26;
+  ctx.beginPath();
+  ctx.arc(x, y, outerR, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(${palette.rgb}, ${(0.92 - pulse * 0.72).toFixed(2)})`;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Inner warm halo
+  ctx.beginPath();
+  ctx.arc(x, y, 22 + pulse * 6, 0, Math.PI * 2);
+  ctx.fillStyle = palette.bg;
+  ctx.fill();
+
+  // Solid "!" marker circle
+  ctx.beginPath();
+  ctx.arc(x, y, 17, 0, Math.PI * 2);
+  ctx.fillStyle = palette.solid;
+  ctx.shadowColor = `rgba(${palette.rgb}, 0.9)`;
+  ctx.shadowBlur = 16;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.stroke();
+
+  // Bold "!" glyph
+  ctx.fillStyle = '#08080A';
+  ctx.font = '900 22px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('!', x, y + 1);
+
+  // High-contrast Callout Pill above (or below if near top edge)
+  const labelText = nuance.callout || 'Зона ризику';
+  ctx.font = '800 15px "Inter", sans-serif';
+  const padX = 12;
+  const pillW = Math.ceil(ctx.measureText(labelText).width) + padX * 2;
+  const pillH = 28;
+  const pillX = Math.max(10, Math.min(CANVAS_SIZE - pillW - 10, x - pillW / 2));
+  const pillY = y - 54 > 10 ? y - 54 : y + 26;
+
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, 8);
+  ctx.fillStyle = 'rgba(8, 8, 12, 0.94)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = palette.solid;
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(labelText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+
+  ctx.restore();
+}
+
 function loadSavedStrats() {
   try {
     const raw = localStorage.getItem(STRATS_STORAGE_KEY);
@@ -213,8 +315,13 @@ export default function TacticBoard() {
   const [radarImg, setRadarImg] = useState(null);
   const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
   const [saveNotice, setSaveNotice] = useState('');
+  const [hoveredNuance, setHoveredNuance] = useState(null);
 
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || MAP_RADAR_CONFIG.de_mirage;
+
+  useEffect(() => {
+    setHoveredNuance(null);
+  }, [mapKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -245,65 +352,90 @@ export default function TacticBoard() {
   }, []);
 
   const evaluation = useMemo(
-    () => evaluateTactic({ elements, side, mapScale: mapConfig.scale }),
-    [elements, side, mapConfig.scale]
+    () => evaluateTactic({ elements, side, mapScale: mapConfig.scale, mapKey }),
+    [elements, side, mapConfig.scale, mapKey]
   );
 
-  // Render canvas
+  // Clear hovered nuance if it disappeared after user covered it with utility or cleared the board
+  useEffect(() => {
+    if (!hoveredNuance) return;
+    const stillExists = (evaluation.mapNuances || []).some((n) => n.id === hoveredNuance.id);
+    if (!stillExists) {
+      setHoveredNuance(null);
+    }
+  }, [evaluation.mapNuances, hoveredNuance]);
+
+  // Render canvas (animates smoothly only while hovering a map risk nuance)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-    if (radarImg) {
-      ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
-      ctx.fillStyle = 'rgba(8, 8, 10, 0.2)';
-      ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-    } else {
-      ctx.fillStyle = '#09090C';
-      ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-    }
+    let animId = null;
 
-    const renderList = draftElement ? [...elements, { ...draftElement, _preview: true }] : elements;
-
-    // 1. Freehand strokes
-    for (const el of renderList) {
-      if (el.kind !== 'pen' || !el.points?.length) continue;
-      ctx.save();
-      ctx.strokeStyle = el.color || '#FF2A44';
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(el.points[0].x, el.points[0].y);
-      for (let i = 1; i < el.points.length; i++) {
-        ctx.lineTo(el.points[i].x, el.points[i].y);
+    const drawFrame = (timestamp = 0) => {
+      ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      if (radarImg) {
+        ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.2)';
+        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      } else {
+        ctx.fillStyle = '#09090C';
+        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
       }
-      ctx.stroke();
-      ctx.restore();
-    }
 
-    // 2. Movement arrows
-    for (const el of renderList) {
-      if (el.kind !== 'arrow') continue;
-      const color = el.side === 'CT' ? '#38BDF8' : '#F59E0B';
-      drawArrow(ctx, el.x1, el.y1, el.x2, el.y2, color, Boolean(el._preview));
-    }
+      const renderList = draftElement ? [...elements, { ...draftElement, _preview: true }] : elements;
 
-    // 3. Grenades (trajectory + final zone)
-    for (const el of renderList) {
-      if (el.kind !== 'grenade') continue;
-      drawGrenadeElement(ctx, el, mapConfig.scale, Boolean(el._preview));
-    }
+      // 1. Freehand strokes
+      for (const el of renderList) {
+        if (el.kind !== 'pen' || !el.points?.length) continue;
+        ctx.save();
+        ctx.strokeStyle = el.color || '#FF2A44';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(el.points[0].x, el.points[0].y);
+        for (let i = 1; i < el.points.length; i++) {
+          ctx.lineTo(el.points[i].x, el.points[i].y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
-    // 4. Players on top
-    for (const el of renderList) {
-      if (el.kind !== 'player') continue;
-      drawPlayerMarker(ctx, el);
-    }
-  }, [elements, draftElement, radarImg, mapConfig.scale]);
+      // 2. Movement arrows
+      for (const el of renderList) {
+        if (el.kind !== 'arrow') continue;
+        const color = el.side === 'CT' ? '#38BDF8' : '#F59E0B';
+        drawArrow(ctx, el.x1, el.y1, el.x2, el.y2, color, Boolean(el._preview));
+      }
+
+      // 3. Grenades (trajectory + final zone)
+      for (const el of renderList) {
+        if (el.kind !== 'grenade') continue;
+        drawGrenadeElement(ctx, el, mapConfig.scale, Boolean(el._preview));
+      }
+
+      // 4. Players on top
+      for (const el of renderList) {
+        if (el.kind !== 'player') continue;
+        drawPlayerMarker(ctx, el);
+      }
+
+      // 5. Pulsing tactical nuance highlight on top
+      if (hoveredNuance) {
+        const pulse = (Math.sin(timestamp / 220) + 1) / 2;
+        drawNuanceHighlight(ctx, hoveredNuance, pulse);
+        animId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    drawFrame(0);
+    return () => {
+      if (animId !== null) cancelAnimationFrame(animId);
+    };
+  }, [elements, draftElement, radarImg, mapConfig.scale, hoveredNuance]);
 
   const getCanvasPoint = (e) => {
     const canvas = canvasRef.current;
@@ -686,6 +818,57 @@ export default function TacticBoard() {
                     ))}
                   </ul>
                 </div>
+              )}
+            </div>
+
+            {/* Map-specific tactical nuances & risk zones with interactive canvas pulse highlight */}
+            <div className="evaluator-card nuances-card">
+              <div className="nuances-head">
+                <h4 className="radar-side-title nuances-title">
+                  Нюанси карти та зони ризику
+                </h4>
+                <span className="pill pill-muted mono">{mapConfig.label}</span>
+              </div>
+
+              {(evaluation.mapNuances || []).length === 0 ? (
+                <p className="nuances-empty">
+                  {elements.length === 0
+                    ? `Намалюйте маршрути або покладіть смоки на ${mapConfig.label}, щоб виявити AWP-лінії, небезпечні кармани та контр-піки.`
+                    : `На поточних маршрутах карти ${mapConfig.label} відкритих критичних зон не виявлено.`}
+                </p>
+              ) : (
+                <>
+                  <p className="nuances-hint">
+                    Наведіть на пункт, щоб підсвітити точну позицію на карті.
+                  </p>
+                  <div className="nuances-list">
+                    {evaluation.mapNuances.map((nuance) => {
+                      const isActive = hoveredNuance?.id === nuance.id;
+                      return (
+                        <button
+                          key={nuance.id}
+                          type="button"
+                          className={`nuance-item nuance-${nuance.type} ${isActive ? 'is-active' : ''}`}
+                          onMouseEnter={() => setHoveredNuance(nuance)}
+                          onMouseLeave={() => setHoveredNuance(null)}
+                          onFocus={() => setHoveredNuance(nuance)}
+                          onBlur={() => setHoveredNuance(null)}
+                        >
+                          <div className="nuance-top">
+                            <span className="nuance-icon" aria-hidden="true">
+                              {nuance.icon}
+                            </span>
+                            <strong className="nuance-callout">{nuance.callout}</strong>
+                            <span className={`nuance-badge badge-${nuance.type}`}>
+                              {nuance.badge}
+                            </span>
+                          </div>
+                          <span className="nuance-msg">{nuance.message}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
 

@@ -1,3 +1,5 @@
+import { MAP_TACTICS_DATA } from '../data/mapTacticsData.js';
+
 function distPx(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
@@ -13,12 +15,162 @@ function pointToSegmentDist(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - projX, py - projY);
 }
 
+function ccw(ax, ay, bx, by, cx, cy) {
+  return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+}
+
+function segmentsIntersect(x1, y1, x2, y2, x3, y3, x4, y4) {
+  return (
+    ccw(x1, y1, x3, y3, x4, y4) !== ccw(x2, y2, x3, y3, x4, y4) &&
+    ccw(x1, y1, x2, y2, x3, y3) !== ccw(x1, y1, x2, y2, x4, y4)
+  );
+}
+
+function segmentToSegmentDist(x1, y1, x2, y2, x3, y3, x4, y4) {
+  if (segmentsIntersect(x1, y1, x2, y2, x3, y3, x4, y4)) return 0;
+  return Math.min(
+    pointToSegmentDist(x1, y1, x3, y3, x4, y4),
+    pointToSegmentDist(x2, y2, x3, y3, x4, y4),
+    pointToSegmentDist(x3, y3, x1, y1, x2, y2),
+    pointToSegmentDist(x4, y4, x1, y1, x2, y2)
+  );
+}
+
 function angleDiffDeg(a, b) {
   const diff = Math.abs((((b - a) % 360) + 540) % 360 - 180);
   return diff;
 }
 
-export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
+function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes, molotovs, hes }) {
+  const mapData = MAP_TACTICS_DATA[mapKey];
+  if (!mapData) return [];
+
+  // Build geometric activity segments from arrows, pen strokes, and player positions
+  const activitySegments = [];
+  for (const a of arrows) {
+    activitySegments.push({ x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 });
+  }
+  for (const s of strokes) {
+    const pts = s.points || [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      activitySegments.push({
+        x1: pts[i].x,
+        y1: pts[i].y,
+        x2: pts[i + 1].x,
+        y2: pts[i + 1].y,
+      });
+    }
+  }
+  for (const p of players) {
+    activitySegments.push({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+  }
+
+  const hasActivityNearPoint = (px, py, radiusPx) =>
+    activitySegments.some((seg) => pointToSegmentDist(px, py, seg.x1, seg.y1, seg.x2, seg.y2) <= radiusPx);
+
+  const hasActivityCrossingLine = (x1, y1, x2, y2, corridorPx) =>
+    activitySegments.some(
+      (seg) => segmentToSegmentDist(seg.x1, seg.y1, seg.x2, seg.y2, x1, y1, x2, y2) <= corridorPx
+    );
+
+  const nuances = [];
+  const clearNades = [...molotovs, ...hes];
+
+  // 1. Open Sniper / AWP Sightlines
+  if (activitySegments.length > 0) {
+    for (const line of mapData.sniperLines || []) {
+      const exposed =
+        hasActivityNearPoint(line.zoneX, line.zoneY, line.radius) ||
+        hasActivityCrossingLine(line.x, line.y, line.zoneX, line.zoneY, line.radius * 0.55);
+
+      if (!exposed) continue;
+
+      const blockedBySmoke = smokes.some((g) => {
+        const distToVantage = Math.hypot(g.x2 - line.x, g.y2 - line.y);
+        const distToSightline = pointToSegmentDist(g.x2, g.y2, line.x, line.y, line.zoneX, line.zoneY);
+        return distToVantage <= 82 || distToSightline <= 64;
+      });
+
+      const suppressedByFlash = flashes.some((g) => {
+        const distToVantage = Math.hypot(g.x2 - line.x, g.y2 - line.y);
+        const distToZone = Math.hypot(g.x2 - line.zoneX, g.y2 - line.zoneY);
+        return distToVantage <= 115 || distToZone <= 105;
+      });
+
+      if (!blockedBySmoke && !suppressedByFlash) {
+        nuances.push({
+          id: line.id,
+          type: 'sniper',
+          icon: '👁',
+          badge: 'Ризик піку',
+          callout: line.name,
+          x: line.x,
+          y: line.y,
+          zoneX: line.zoneX,
+          zoneY: line.zoneY,
+          radius: line.radius,
+          message: line.warning,
+          severity: 'high',
+        });
+      }
+    }
+
+    // 2. Unchecked Rat Spots / Close Pockets
+    for (const spot of mapData.ratSpots || []) {
+      const routePassesNear = hasActivityNearPoint(spot.x, spot.y, spot.radius + 45);
+      if (!routePassesNear) continue;
+
+      const clearedByDamageNade = clearNades.some(
+        (g) => Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 26
+      );
+      const clearedByFlash = flashes.some(
+        (g) => Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 55
+      );
+
+      if (!clearedByDamageNade && !clearedByFlash) {
+        nuances.push({
+          id: spot.id,
+          type: 'rat',
+          icon: '🔥',
+          badge: 'Потрібен молік',
+          callout: spot.name,
+          x: spot.x,
+          y: spot.y,
+          radius: spot.radius,
+          message: spot.warning,
+          severity: 'medium',
+        });
+      }
+    }
+  }
+
+  // 3. Smoke Counter-Play Nuances (triggered when a smoke lands in a key choke)
+  for (const sn of mapData.smokeNuances || []) {
+    const smokeMatched = smokes.some(
+      (g) => Math.hypot(g.x2 - sn.x, g.y2 - sn.y) <= Math.max(sn.triggerRadius || 64, 64)
+    );
+    if (smokeMatched) {
+      nuances.push({
+        id: sn.id,
+        type: 'smoke',
+        icon: '🛡',
+        badge: 'Нюанс смоку',
+        callout: sn.name,
+        x: sn.x,
+        y: sn.y,
+        radius: sn.triggerRadius || 64,
+        message: sn.warning,
+        severity: 'info',
+      });
+    }
+  }
+
+  const order = { sniper: 0, rat: 1, smoke: 2 };
+  nuances.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9));
+  return nuances.slice(0, 8);
+}
+
+export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapKey = 'de_mirage' }) {
   const players = elements.filter((el) => el.kind === 'player');
   const arrows = elements.filter((el) => el.kind === 'arrow');
   const strokes = elements.filter((el) => el.kind === 'pen');
@@ -43,6 +195,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
       },
       pros: [],
       cons: ['Додайте гравців, стрілки руху та гранати на карту, щоб отримати автоматичну оцінку тактики.'],
+      mapNuances: [],
     };
   }
 
@@ -104,8 +257,8 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
     let isolatedPlayers = 0;
     let goodTradePairs = 0;
 
-    const bunchedWorldLimit = 230; // too close (<230 units -> collateral/HE risk)
-    const tradeWorldMax = 950; // within trade support range
+    const bunchedWorldLimit = 230;
+    const tradeWorldMax = 950;
 
     for (let i = 0; i < players.length; i++) {
       let minDistUnits = Infinity;
@@ -135,7 +288,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
       spacingScore -= isolatedPlayers * 12;
       if (isolatedPlayers === 1 && players.length >= 4) {
         pros.push('Є 1 відокремлений люркер/фланговий гравець — контролює перетяжки.');
-        spacingScore += 8; // 1 lurker in a 4-5 man strat is often smart!
+        spacingScore += 8;
       } else {
         cons.push(
           `${isolatedPlayers} гравці(в) занадто далеко від команди (>1250u) — у разі контакту їх нікому буде розміняти.`
@@ -163,7 +316,6 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
     varietyScore = players.length >= 4 ? 50 : 25;
     cons.push('Намалюйте стрілки руху, щоб задати напрямок виходу, спліту або перетяжок.');
   } else {
-    // Check directional diversity & origin spread
     let maxAngleDiff = 0;
     let maxOriginSpreadUnits = 0;
     for (let i = 0; i < movementVectors.length; i++) {
@@ -209,7 +361,19 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
   }
   varietyScore = Math.max(0, Math.min(100, Math.round(varietyScore)));
 
-  // 4. Execute Support (flash/molotov/smoke near movement arrows or player zones)
+  // 4. Map-specific Tactical Nuances & Risk Zones
+  const mapNuances = evaluateMapNuances({
+    mapKey,
+    players,
+    arrows,
+    strokes,
+    smokes,
+    flashes,
+    molotovs,
+    hes,
+  });
+
+  // 5. Execute Support (flash/molotov/smoke near movement arrows or player zones + map risk adjustment)
   let supportScore = 25;
   const supportNades = [...flashes, ...molotovs, ...smokes];
   if (supportNades.length === 0) {
@@ -242,7 +406,12 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
       cons.push('Гранати приземляються далеко від маршрутів гравців — синхронізуйте флешки/моліки з лінією виходу.');
     }
   }
-  supportScore = Math.max(0, Math.min(100, supportScore));
+
+  // Gently penalize open sniper sightlines & unchecked rat pockets so covering them visibly raises the score
+  const openSnipers = mapNuances.filter((n) => n.type === 'sniper').length;
+  const openRats = mapNuances.filter((n) => n.type === 'rat').length;
+  const mapRiskPenalty = Math.min(18, openSnipers * 6 + openRats * 3);
+  supportScore = Math.max(0, Math.min(100, Math.round(supportScore - mapRiskPenalty)));
 
   const overallScore = Math.round(
     utilityScore * 0.3 + spacingScore * 0.25 + varietyScore * 0.25 + supportScore * 0.2
@@ -270,5 +439,6 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0 }) {
     },
     pros: pros.slice(0, 4),
     cons: cons.slice(0, 4),
+    mapNuances,
   };
 }

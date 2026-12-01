@@ -20,7 +20,10 @@ public sealed class DemoParserService
     private const double PistolCounterStrafeMaxSpeed = 110.0;
     private const float SnapshotIntervalSeconds = 0.25f;
     private const int GrenadeSampleTickInterval = 4;
-    private const float MinBlindDurationSeconds = 0.4f;
+    private const float MinBlindDurationSeconds = 0.75f;
+    private const float MinEffectiveEnemyBlindSeconds = 1.5f;
+    private const float HalfFlashDurationThresholdSeconds = 1.75f;
+    private const float HalfFlashAlphaThreshold = 210f;
     private const ulong MinValidSteamId64 = 76561197960265728UL;
 
     private static readonly HashSet<string> RifleAndSniperWeapons = new(StringComparer.OrdinalIgnoreCase)
@@ -1361,18 +1364,38 @@ public sealed class DemoParserService
 
             var attacker = e.Attacker;
             var victim = e.Player;
-            if (victim is null || e.BlindDuration <= 0f)
+            if (victim is null || e.BlindDuration < MinBlindDurationSeconds)
             {
                 return;
             }
 
-            var blindUntil = demo.CurrentGameTime.Value + e.BlindDuration;
+            var victimPawn = victim.PlayerPawn;
+            var flashMaxAlpha = victimPawn?.FlashMaxAlpha ?? 0f;
+            var hasValidFlashAlpha = flashMaxAlpha > 1f;
+
+            var isHalfFlash = e.BlindDuration < HalfFlashDurationThresholdSeconds
+                || (hasValidFlashAlpha && flashMaxAlpha < HalfFlashAlphaThreshold);
+
+            float fullBlindDuration;
+            float effectiveDuration;
+            if (isHalfFlash)
+            {
+                fullBlindDuration = Math.Max(0f, e.BlindDuration - 1.35f);
+                effectiveDuration = Math.Min(e.BlindDuration * 0.6f, 0.9f);
+            }
+            else
+            {
+                fullBlindDuration = Math.Max(0.3f, e.BlindDuration - 1.4f);
+                effectiveDuration = Math.Max(0.6f, e.BlindDuration - 0.6f);
+            }
+
+            var blindUntil = demo.CurrentGameTime.Value + effectiveDuration;
             if (!blindUntilBySteamId.TryGetValue(victim.SteamID, out var existing) || blindUntil > existing)
             {
                 blindUntilBySteamId[victim.SteamID] = blindUntil;
             }
 
-            if (currentRound is not null && e.BlindDuration >= 0.3f && victim.SteamID >= MinValidSteamId64)
+            if (currentRound is not null && victim.SteamID >= MinValidSteamId64)
             {
                 var blindStartSec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
                 currentRound.BlindEvents.Add(new RoundBlindEvent
@@ -1380,6 +1403,9 @@ public sealed class DemoParserService
                     VictimSteamId = victim.SteamID.ToString(),
                     StartTimeSeconds = blindStartSec,
                     DurationSeconds = Math.Round(e.BlindDuration, 2),
+                    FullBlindDurationSeconds = Math.Round(fullBlindDuration, 2),
+                    EffectiveDurationSeconds = Math.Round(effectiveDuration, 2),
+                    IsHalfFlash = isHalfFlash,
                 });
             }
 
@@ -1387,7 +1413,7 @@ public sealed class DemoParserService
             if (victim.SteamID == targetSteamId && attacker is not null)
             {
                 var flashSec = currentRound is not null ? Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1) : 0.0;
-                if (attacker.SteamID == targetSteamId && e.BlindDuration >= 0.8f)
+                if (attacker.SteamID == targetSteamId && e.BlindDuration >= 1.2f)
                 {
                     selfFlashCount++;
                     if (currentRound is not null)
@@ -1396,34 +1422,36 @@ public sealed class DemoParserService
                         {
                             Id = $"self-flash-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
                             Category = "SelfFlash",
-                            Severity = "medium",
+                            Severity = !isHalfFlash ? "high" : "medium",
                             RoundNumber = currentRound.RoundNumber,
                             TimeSeconds = flashSec,
-                            Title = "Самозасліплення власною флешкою",
-                            Description = $"Засліпив себе на {e.BlindDuration:F1}с власною флешкою.",
+                            Title = isHalfFlash
+                                ? "Напівфлеш від власної флешки"
+                                : "Самозасліплення власною флешкою",
+                            Description = $"Засліпив себе на {effectiveDuration:F1}с (ефективно; raw {e.BlindDuration:F1}с) власною флешкою.",
                         });
                     }
                 }
                 else if (attacker.SteamID != targetSteamId
                     && attacker.CSTeamNum == victim.CSTeamNum
-                    && e.BlindDuration >= 0.6f)
+                    && e.BlindDuration >= 1.2f)
                 {
                     teamFlashedCount++;
-                    teamFlashedTotalSeconds += e.BlindDuration;
+                    teamFlashedTotalSeconds += effectiveDuration;
                     if (currentRound is not null)
                     {
                         var incident = new AnalysisIncident
                         {
                             Id = $"team-flash-r{currentRound.RoundNumber}-{teamIncidents.Count + 1}",
                             Category = "TeamFlash",
-                            Severity = e.BlindDuration >= 2.0f ? "high" : "medium",
+                            Severity = !isHalfFlash && e.BlindDuration >= 2.0f ? "high" : "medium",
                             RoundNumber = currentRound.RoundNumber,
                             TimeSeconds = flashSec,
-                            Title = $"Тіммейт засліпив на {e.BlindDuration:F1}с",
-                            Description = $"{attacker.PlayerName ?? "Тіммейт"} засліпив тебе флешкою на {e.BlindDuration:F1}с.",
+                            Title = $"Тіммейт засліпив на {effectiveDuration:F1}с",
+                            Description = $"{attacker.PlayerName ?? "Тіммейт"} засліпив тебе флешкою на {effectiveDuration:F1}с (raw {e.BlindDuration:F1}с).",
                         };
                         teamIncidents.Add(incident);
-                        currentRound.LastTeamFlash = (blindUntil, attacker.PlayerName ?? "Тіммейт", e.BlindDuration, incident);
+                        currentRound.LastTeamFlash = (blindUntil, attacker.PlayerName ?? "Тіммейт", effectiveDuration, incident);
                     }
                 }
             }
@@ -1431,7 +1459,7 @@ public sealed class DemoParserService
             if (attacker is null
                 || attacker.SteamID == victim.SteamID
                 || attacker.CSTeamNum == victim.CSTeamNum
-                || e.BlindDuration < MinBlindDurationSeconds)
+                || e.BlindDuration < MinEffectiveEnemyBlindSeconds)
             {
                 return;
             }
@@ -1461,7 +1489,7 @@ public sealed class DemoParserService
                 {
                     SteamId = victim.SteamID.ToString(),
                     Name = victim.PlayerName ?? victim.SteamID.ToString(),
-                    Duration = Math.Round(e.BlindDuration, 2),
+                    Duration = Math.Round(effectiveDuration, 2),
                 });
             }
         };

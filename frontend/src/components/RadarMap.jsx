@@ -828,30 +828,45 @@ export default function RadarMap({
 
         const r = isTarget ? 10.5 : 9;
 
-        // Shrinking dashed white flash countdown arc synced with BlindEvents
+        // Realistic two-stage shrinking dashed flash arc (full white blind -> translucent amber decay / half-flash)
         let activeBlind = null;
-        let maxRemaining = 0;
+        let bestPriority = -1;
         for (const be of activeRoundReplay.blindEvents || []) {
           if (be.victimSteamId !== p.steamId) continue;
           const start = be.startTimeSeconds ?? 0;
-          const dur = be.durationSeconds ?? 0;
-          if (dur > 0 && currentTime >= start && currentTime < start + dur) {
-            const rem = start + dur - currentTime;
-            if (rem > maxRemaining) {
-              maxRemaining = rem;
-              activeBlind = { start, dur, rem };
+          const rawDur = be.durationSeconds ?? 0;
+          const isHalf = be.isHalfFlash ?? rawDur < 1.75;
+          const effDur =
+            be.effectiveDurationSeconds ??
+            (isHalf ? Math.min(rawDur * 0.6, 0.9) : Math.max(0.6, rawDur - 0.6));
+          const fullDur =
+            be.fullBlindDurationSeconds ??
+            (isHalf ? Math.max(0, rawDur - 1.35) : Math.max(0.3, rawDur - 1.4));
+
+          if (effDur > 0 && currentTime >= start && currentTime < start + effDur) {
+            const elapsed = currentTime - start;
+            const rem = start + effDur - currentTime;
+            const inFullPhase = !isHalf && elapsed < fullDur;
+            const priority = (inFullPhase ? 100 : 0) + rem;
+            if (priority > bestPriority) {
+              bestPriority = priority;
+              activeBlind = { effDur, fullDur, elapsed, rem, isHalf, inFullPhase };
             }
           }
         }
 
         if (activeBlind) {
-          const progress = Math.max(0, Math.min(1, activeBlind.rem / activeBlind.dur));
+          const progress = Math.max(0, Math.min(1, activeBlind.rem / activeBlind.effDur));
+          const isFadingOrHalf =
+            activeBlind.isHalf || activeBlind.elapsed >= activeBlind.fullDur;
           ctx.save();
           ctx.beginPath();
           ctx.setLineDash([4, 3]);
           ctx.arc(pt.x, pt.y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
-          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = isFadingOrHalf
+            ? 'rgba(250, 204, 21, 0.45)'
+            : 'rgba(255, 255, 255, 0.95)';
+          ctx.lineWidth = isFadingOrHalf ? 1.6 : 2.6;
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.restore();
