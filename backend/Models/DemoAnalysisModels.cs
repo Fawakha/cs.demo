@@ -27,10 +27,20 @@ public sealed class DemoAnalysisResponse
     public List<WeaponStat> TopWeapons { get; set; } = new();
     public List<RoundBreakdown> Rounds { get; set; } = new();
     public List<RadarEvent> RadarEvents { get; set; } = new();
+    public List<HeatmapPoint> HeatmapPoints { get; set; } = new();
     public List<RoundReplayData> RoundReplays { get; set; } = new();
     public PersonalAnalysis PersonalAnalysis { get; set; } = new();
     public TeamAnalysis TeamAnalysis { get; set; } = new();
     public MatchVerdict MatchVerdict { get; set; } = new();
+}
+
+public sealed class HeatmapPoint
+{
+    public float X { get; set; }
+    public float Y { get; set; }
+    public string Type { get; set; } = string.Empty; // "kill" | "death"
+    public string Side { get; set; } = "Unknown";    // "CT" | "T"
+    public int RoundNumber { get; set; }
 }
 
 public sealed class PersonalAnalysis
@@ -200,9 +210,16 @@ public sealed class RoundBreakdown
     public string Result { get; set; } = "Unknown";
     public string WinnerSide { get; set; } = "Unknown";
     public int Kills { get; set; }
+    public int Deaths { get; set; }
     public int Assists { get; set; }
+    public int Headshots { get; set; }
     public int Damage { get; set; }
     public bool Died { get; set; }
+    public bool Won { get; set; }
+    public string BuyType { get; set; } = "FullBuy";      // Pistol, Eco, Force, FullBuy
+    public string EnemyBuyType { get; set; } = "FullBuy"; // Pistol, Eco, Force, FullBuy
+    public int TeamEquipmentValue { get; set; }
+    public int EnemyEquipmentValue { get; set; }
     public List<string> Weapons { get; set; } = new();
     public double? FirstActionSeconds { get; set; }
     public string? FirstActionType { get; set; }
@@ -231,10 +248,39 @@ public sealed class RoundReplayData
     public string PlayerSide { get; set; } = "Unknown";
     public string Result { get; set; } = "Unknown";
     public string WinnerSide { get; set; } = "Unknown";
+    public string BuyType { get; set; } = "FullBuy";
+    public string EnemyBuyType { get; set; } = "FullBuy";
+    public int TeamEquipmentValue { get; set; }
+    public int EnemyEquipmentValue { get; set; }
+    public RoundBombState? BombState { get; set; }
     public List<ReplayFrame> Frames { get; set; } = new();
     public List<RoundGrenadeEvent> Grenades { get; set; } = new();
     public List<RoundReplayKill> Kills { get; set; } = new();
     public List<RoundBlindEvent> BlindEvents { get; set; } = new();
+}
+
+public sealed class RoundBombState
+{
+    public double? PlantTimeSeconds { get; set; }
+    public float? PlantX { get; set; }
+    public float? PlantY { get; set; }
+    public string? Site { get; set; }
+    public string? PlanterSteamId { get; set; }
+    public string? PlanterName { get; set; }
+    public double? ExplodeTimeSeconds { get; set; }
+    public double? DefusedTimeSeconds { get; set; }
+    public List<BombDefuseAttempt> DefuseAttempts { get; set; } = new();
+}
+
+public sealed class BombDefuseAttempt
+{
+    public double StartTimeSeconds { get; set; }
+    public double EndTimeSeconds { get; set; }
+    public double DurationSeconds { get; set; } // 5.0 with kit, 10.0 without kit
+    public string DefuserSteamId { get; set; } = string.Empty;
+    public string DefuserName { get; set; } = string.Empty;
+    public bool HasKit { get; set; }
+    public bool Success { get; set; }
 }
 
 public sealed class RoundBlindEvent
@@ -250,6 +296,8 @@ public sealed class RoundBlindEvent
 public sealed class ReplayFrame
 {
     public double TimeSeconds { get; set; }
+    public float? DroppedBombX { get; set; }
+    public float? DroppedBombY { get; set; }
     public List<ReplayPlayerState> Players { get; set; } = new();
 }
 
@@ -265,6 +313,7 @@ public sealed class ReplayPlayerState
     public bool IsAlive { get; set; }
     public string ActiveWeapon { get; set; } = string.Empty;
     public bool IsFlashed { get; set; }
+    public bool HasBomb { get; set; }
 }
 
 public sealed class GrenadeTrajectoryPoint

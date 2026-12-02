@@ -405,6 +405,8 @@ public sealed class DemoParserService
         var radarEvents = new List<RadarEvent>();
         var blindUntilBySteamId = new Dictionary<ulong, float>();
         var pendingMolotovThrowers = new Queue<(float GameTime, ulong SteamId, string Name, string Team)>();
+        CC4? activeC4Entity = null;
+        CPlantedC4? activePlantedC4 = null;
         RoundAccumulator? currentRound = null;
 
         void ResetMatchState()
@@ -762,8 +764,22 @@ public sealed class DemoParserService
                 return;
             }
 
+            if (!round.EconomyCaptured)
+            {
+                CaptureRoundEconomy(round);
+            }
+
             var timeSec = Math.Round(Math.Max(0.0, now - round.FreezeEndGameTime.Value), 2);
             var players = new List<ReplayPlayerState>(10);
+
+            var bombPlanted = round.BombState.PlantTimeSeconds.HasValue;
+            ulong c4CarrierSteamId = 0UL;
+            if (!bombPlanted && activeC4Entity is not null && activeC4Entity.OwnerEntity is CCSPlayerPawn c4OwnerPawn)
+            {
+                c4CarrierSteamId = c4OwnerPawn.OriginalController?.SteamID ?? 0UL;
+            }
+
+            var anyPlayerHasBomb = false;
 
             foreach (var controller in demo.Players)
             {
@@ -787,6 +803,17 @@ public sealed class DemoParserService
                 var isFlashed = blindUntilBySteamId.TryGetValue(controller.SteamID, out var blindUntil)
                     && now < blindUntil;
 
+                var hasBomb = false;
+                if (!bombPlanted && controller.CSTeamNum == CSTeamNumber.Terrorist)
+                {
+                    hasBomb = (c4CarrierSteamId != 0UL && controller.SteamID == c4CarrierSteamId)
+                        || pawn.Weapons.Any(w => w is CC4);
+                    if (hasBomb)
+                    {
+                        anyPlayerHasBomb = true;
+                    }
+                }
+
                 players.Add(new ReplayPlayerState
                 {
                     SteamId = controller.SteamID.ToString(),
@@ -801,12 +828,27 @@ public sealed class DemoParserService
                     IsAlive = true,
                     ActiveWeapon = NormalizeActiveWeapon(pawn.ActiveWeapon),
                     IsFlashed = isFlashed,
+                    HasBomb = hasBomb,
                 });
+            }
+
+            float? droppedBombX = null;
+            float? droppedBombY = null;
+            if (!bombPlanted && !anyPlayerHasBomb && activeC4Entity is not null && activeC4Entity.OwnerEntity is null)
+            {
+                var c4Pos = activeC4Entity.Origin;
+                if (c4Pos.X != 0f || c4Pos.Y != 0f)
+                {
+                    droppedBombX = MathF.Round(c4Pos.X, 0);
+                    droppedBombY = MathF.Round(c4Pos.Y, 0);
+                }
             }
 
             round.Frames.Add(new ReplayFrame
             {
                 TimeSeconds = timeSec,
+                DroppedBombX = droppedBombX,
+                DroppedBombY = droppedBombY,
                 Players = players,
             });
             round.LastSnapshotGameTime = now;
@@ -814,6 +856,56 @@ public sealed class DemoParserService
             {
                 round.DurationSeconds = timeSec;
             }
+        }
+
+        void CaptureRoundEconomy(RoundAccumulator round)
+        {
+            var ctEquip = 0;
+            var tEquip = 0;
+            var anyPlayerSeen = false;
+
+            foreach (var controller in demo.Players)
+            {
+                if (controller.SteamID < MinValidSteamId64) continue;
+                if (controller.CSTeamNum is not (CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)) continue;
+
+                var pawn = controller.PlayerPawn;
+                if (pawn is null) continue;
+                anyPlayerSeen = true;
+
+                var equipVal = Math.Max(
+                    (int)pawn.CurrentEquipmentValue,
+                    Math.Max((int)pawn.FreezetimeEndEquipmentValue, (int)pawn.RoundStartEquipmentValue));
+
+                if (controller.CSTeamNum == CSTeamNumber.CounterTerrorist) ctEquip += equipVal;
+                else tEquip += equipVal;
+            }
+
+            if (!anyPlayerSeen) return;
+
+            var side = round.PlayerSide is CSTeamNumber.Terrorist or CSTeamNumber.CounterTerrorist
+                ? round.PlayerSide
+                : lastKnownSide;
+
+            if (side == CSTeamNumber.CounterTerrorist)
+            {
+                round.TeamEquipmentValue = ctEquip;
+                round.EnemyEquipmentValue = tEquip;
+            }
+            else if (side == CSTeamNumber.Terrorist)
+            {
+                round.TeamEquipmentValue = tEquip;
+                round.EnemyEquipmentValue = ctEquip;
+            }
+            else
+            {
+                round.TeamEquipmentValue = ctEquip;
+                round.EnemyEquipmentValue = tEquip;
+            }
+
+            round.BuyType = ClassifyBuyType(round.RoundNumber, round.TeamEquipmentValue);
+            round.EnemyBuyType = ClassifyBuyType(round.RoundNumber, round.EnemyEquipmentValue);
+            round.EconomyCaptured = true;
         }
 
         void FinalizeCurrentRound()
@@ -824,6 +916,13 @@ public sealed class DemoParserService
             }
 
             CaptureReplaySnapshot(currentRound, force: true);
+
+            if (currentRound.ActiveDefuseAttempt is { } danglingDefuse)
+            {
+                danglingDefuse.EndTimeSeconds = Math.Round(Math.Max(currentRound.DurationSeconds, danglingDefuse.StartTimeSeconds), 2);
+                currentRound.ActiveDefuseAttempt = null;
+            }
+            activePlantedC4 = null;
 
             if (currentRound.PlayerSide is CSTeamNumber.Unassigned or CSTeamNumber.Spectator)
             {
@@ -1069,6 +1168,178 @@ public sealed class DemoParserService
             StartNewRound();
         };
 
+        demo.EntityEvents.CC4.Create += c4 =>
+        {
+            activeC4Entity = c4;
+        };
+
+        demo.EntityEvents.CC4.Delete += c4 =>
+        {
+            if (activeC4Entity == c4)
+            {
+                activeC4Entity = null;
+            }
+        };
+
+        demo.EntityEvents.CPlantedC4.Create += planted =>
+        {
+            activePlantedC4 = planted;
+            if (!IsLivePlay() || currentRound is null)
+            {
+                return;
+            }
+
+            var pos = planted.Origin;
+            if (pos.X != 0f || pos.Y != 0f)
+            {
+                currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
+                currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+            }
+
+            currentRound.BombState.Site = planted.BombSite == 0 ? "A" : "B";
+            currentRound.BombState.PlantTimeSeconds ??= Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+        };
+
+        demo.EntityEvents.CPlantedC4.Delete += planted =>
+        {
+            if (activePlantedC4 == planted)
+            {
+                activePlantedC4 = null;
+            }
+        };
+
+        demo.Source1GameEvents.BombPlanted += e =>
+        {
+            if (!IsLivePlay()) return;
+            currentRound ??= StartNewRound();
+
+            var sec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+            currentRound.BombState.PlantTimeSeconds = sec;
+
+            var planter = e.Player;
+            if (planter is not null)
+            {
+                currentRound.BombState.PlanterSteamId = planter.SteamID.ToString();
+                currentRound.BombState.PlanterName = string.IsNullOrWhiteSpace(planter.PlayerName)
+                    ? planter.SteamID.ToString()
+                    : planter.PlayerName;
+            }
+
+            if (activePlantedC4 is not null)
+            {
+                var pos = activePlantedC4.Origin;
+                if (pos.X != 0f || pos.Y != 0f)
+                {
+                    currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
+                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+                }
+                currentRound.BombState.Site = activePlantedC4.BombSite == 0 ? "A" : "B";
+            }
+
+            if (!currentRound.BombState.PlantX.HasValue && planter?.PlayerPawn is { } planterPawn)
+            {
+                var origin = planterPawn.Origin;
+                if (origin.X != 0f || origin.Y != 0f)
+                {
+                    currentRound.BombState.PlantX = MathF.Round(origin.X, 0);
+                    currentRound.BombState.PlantY = MathF.Round(origin.Y, 0);
+                }
+            }
+
+            if (sec > currentRound.DurationSeconds)
+            {
+                currentRound.DurationSeconds = sec;
+            }
+
+            CaptureReplaySnapshot(currentRound, force: true);
+        };
+
+        demo.Source1GameEvents.BombBegindefuse += e =>
+        {
+            if (!IsLivePlay() || currentRound is null) return;
+
+            var sec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+            var defuser = e.Player;
+            var hasKit = e.Haskit || (defuser?.PlayerPawn?.ItemServices?.HasDefuser ?? false);
+
+            if (currentRound.ActiveDefuseAttempt is { } previous)
+            {
+                previous.EndTimeSeconds = sec;
+                previous.Success = false;
+            }
+
+            var attempt = new BombDefuseAttempt
+            {
+                StartTimeSeconds = sec,
+                EndTimeSeconds = sec,
+                DurationSeconds = hasKit ? 5.0 : 10.0,
+                HasKit = hasKit,
+                DefuserSteamId = defuser?.SteamID.ToString() ?? string.Empty,
+                DefuserName = string.IsNullOrWhiteSpace(defuser?.PlayerName)
+                    ? (defuser?.SteamID.ToString() ?? "CT")
+                    : defuser!.PlayerName,
+                Success = false,
+            };
+
+            currentRound.BombState.DefuseAttempts.Add(attempt);
+            currentRound.ActiveDefuseAttempt = attempt;
+
+            if (!currentRound.BombState.PlantX.HasValue)
+            {
+                var fallbackOrigin = activePlantedC4?.Origin ?? defuser?.PlayerPawn?.Origin;
+                if (fallbackOrigin is { } pos && (pos.X != 0f || pos.Y != 0f))
+                {
+                    currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
+                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+                }
+            }
+        };
+
+        demo.Source1GameEvents.BombAbortdefuse += _ =>
+        {
+            if (!IsLivePlay() || currentRound is null) return;
+            if (currentRound.ActiveDefuseAttempt is { } active)
+            {
+                active.EndTimeSeconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+                active.Success = false;
+                currentRound.ActiveDefuseAttempt = null;
+            }
+        };
+
+        demo.Source1GameEvents.BombDefused += _ =>
+        {
+            if (!IsLivePlay() || currentRound is null) return;
+            var sec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+            currentRound.BombState.DefusedTimeSeconds = sec;
+
+            if (currentRound.ActiveDefuseAttempt is { } active)
+            {
+                active.EndTimeSeconds = sec;
+                active.Success = true;
+                currentRound.ActiveDefuseAttempt = null;
+            }
+
+            currentRound.DurationSeconds = Math.Max(currentRound.DurationSeconds, sec + 1.5);
+            CaptureReplaySnapshot(currentRound, force: true);
+        };
+
+        demo.Source1GameEvents.BombExploded += _ =>
+        {
+            if (!IsLivePlay() || currentRound is null) return;
+            var sec = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
+            currentRound.BombState.ExplodeTimeSeconds = sec;
+
+            if (currentRound.ActiveDefuseAttempt is { } active)
+            {
+                active.EndTimeSeconds = sec;
+                active.Success = false;
+                currentRound.ActiveDefuseAttempt = null;
+            }
+
+            currentRound.DurationSeconds = Math.Max(currentRound.DurationSeconds, sec + 1.5);
+            CaptureReplaySnapshot(currentRound, force: true);
+        };
+
         demo.Source1GameEvents.RoundFreezeEnd += _ =>
         {
             if (!IsLivePlay())
@@ -1087,6 +1358,7 @@ public sealed class DemoParserService
                 currentRound.PlayerSide = target.CSTeamNum;
             }
 
+            CaptureRoundEconomy(currentRound);
             CaptureReplaySnapshot(currentRound, force: true);
         };
 
@@ -1843,6 +2115,7 @@ public sealed class DemoParserService
                 if (e.Headshot)
                 {
                     totalHeadshots++;
+                    currentRound.Headshots++;
                 }
 
                 if (isTradeKill)
@@ -2401,6 +2674,8 @@ public sealed class DemoParserService
 
             var playerSideStr = FormatSide(r.PlayerSide);
             var winnerSideStr = FormatSide(r.WinnerSide);
+            var buyType = r.EconomyCaptured ? r.BuyType : ClassifyBuyType(r.RoundNumber, r.TeamEquipmentValue);
+            var enemyBuyType = r.EconomyCaptured ? r.EnemyBuyType : ClassifyBuyType(r.RoundNumber, r.EnemyEquipmentValue);
 
             roundBreakdowns.Add(new RoundBreakdown
             {
@@ -2409,9 +2684,16 @@ public sealed class DemoParserService
                 Result = result,
                 WinnerSide = winnerSideStr,
                 Kills = r.Kills,
+                Deaths = r.Died ? 1 : 0,
                 Assists = r.Assists,
+                Headshots = r.Headshots,
                 Damage = r.Damage,
                 Died = r.Died,
+                Won = result == "Win",
+                BuyType = buyType,
+                EnemyBuyType = enemyBuyType,
+                TeamEquipmentValue = r.TeamEquipmentValue,
+                EnemyEquipmentValue = r.EnemyEquipmentValue,
                 Weapons = r.WeaponsUsed,
                 FirstActionSeconds = r.FirstActionSeconds,
                 FirstActionType = r.FirstActionType,
@@ -2428,6 +2710,19 @@ public sealed class DemoParserService
             {
                 duration = Math.Max(duration, r.ReplayKills.Max(k => k.TimeSeconds) + 2.0);
             }
+            if (r.BombState.DefusedTimeSeconds.HasValue)
+            {
+                duration = Math.Max(duration, r.BombState.DefusedTimeSeconds.Value + 1.5);
+            }
+            if (r.BombState.ExplodeTimeSeconds.HasValue)
+            {
+                duration = Math.Max(duration, r.BombState.ExplodeTimeSeconds.Value + 1.5);
+            }
+
+            var hasBombInfo = r.BombState.PlantTimeSeconds.HasValue
+                || r.BombState.DefuseAttempts.Count > 0
+                || r.BombState.ExplodeTimeSeconds.HasValue
+                || r.BombState.DefusedTimeSeconds.HasValue;
 
             roundReplays.Add(new RoundReplayData
             {
@@ -2436,6 +2731,11 @@ public sealed class DemoParserService
                 PlayerSide = playerSideStr,
                 Result = result,
                 WinnerSide = winnerSideStr,
+                BuyType = buyType,
+                EnemyBuyType = enemyBuyType,
+                TeamEquipmentValue = r.TeamEquipmentValue,
+                EnemyEquipmentValue = r.EnemyEquipmentValue,
+                BombState = hasBombInfo ? r.BombState : null,
                 Frames = r.Frames,
                 Grenades = r.Grenades,
                 Kills = r.ReplayKills,
@@ -2610,6 +2910,33 @@ public sealed class DemoParserService
 
         var matchVerdict = BuildMatchVerdict(personalAnalysis, teamAnalysis, adr, earlyDeathsCount, openKills, openDeaths);
 
+        var heatmapPoints = new List<HeatmapPoint>(radarEvents.Count);
+        foreach (var ev in radarEvents)
+        {
+            if (ev.IsPlayerKill && ev.AttackerX.HasValue && ev.AttackerY.HasValue)
+            {
+                heatmapPoints.Add(new HeatmapPoint
+                {
+                    X = ev.AttackerX.Value,
+                    Y = ev.AttackerY.Value,
+                    Type = "kill",
+                    Side = ev.PlayerSide,
+                    RoundNumber = ev.RoundNumber,
+                });
+            }
+            else if (!ev.IsPlayerKill && ev.VictimX.HasValue && ev.VictimY.HasValue)
+            {
+                heatmapPoints.Add(new HeatmapPoint
+                {
+                    X = ev.VictimX.Value,
+                    Y = ev.VictimY.Value,
+                    Type = "death",
+                    Side = ev.PlayerSide,
+                    RoundNumber = ev.RoundNumber,
+                });
+            }
+        }
+
         return new DemoAnalysisResponse
         {
             FilePath = string.IsNullOrWhiteSpace(displayFileName) ? normalizedPath : displayFileName,
@@ -2642,11 +2969,29 @@ public sealed class DemoParserService
             TopWeapons = topWeapons,
             Rounds = roundBreakdowns,
             RadarEvents = radarEvents,
+            HeatmapPoints = heatmapPoints,
             RoundReplays = roundReplays,
             PersonalAnalysis = personalAnalysis,
             TeamAnalysis = teamAnalysis,
             MatchVerdict = matchVerdict,
         };
+    }
+
+    private static string ClassifyBuyType(int roundNumber, int teamEquipmentValue)
+    {
+        if (roundNumber == 1 || roundNumber == 13)
+        {
+            return "Pistol";
+        }
+        if (teamEquipmentValue < 10_000)
+        {
+            return "Eco";
+        }
+        if (teamEquipmentValue < 20_000)
+        {
+            return "Force";
+        }
+        return "FullBuy";
     }
 
     private static string FormatSide(CSTeamNumber side) => side switch
@@ -2741,8 +3086,16 @@ public sealed class DemoParserService
         public bool FirstKillOccurred { get; set; }
         public int Kills { get; set; }
         public int Assists { get; set; }
+        public int Headshots { get; set; }
         public int Damage { get; set; }
         public bool Died { get; set; }
+        public bool EconomyCaptured { get; set; }
+        public int TeamEquipmentValue { get; set; }
+        public int EnemyEquipmentValue { get; set; }
+        public string BuyType { get; set; } = "FullBuy";
+        public string EnemyBuyType { get; set; } = "FullBuy";
+        public RoundBombState BombState { get; } = new();
+        public BombDefuseAttempt? ActiveDefuseAttempt { get; set; }
         public double? FirstActionSeconds { get; set; }
         public string? FirstActionType { get; set; }
         public double? FirstKillSeconds { get; set; }

@@ -12,9 +12,66 @@ export const MAP_RADAR_CONFIG = {
 
 const RADAR_SIZE = 1024;
 const HOVER_HIT_RADIUS_PX = 20;
+const HEATMAP_GRID_SIZE = 256;
+const HEATMAP_HOVER_RADIUS_PX = 44;
+const C4_TIMER_SECONDS = 40.0;
 const PLAYBACK_SPEEDS = [1, 2, 4];
 const TRAJECTORY_FADE_SECONDS = 2.8;
 const KILLFEED_FRESH_WINDOW_SECONDS = 5.0;
+
+const BUY_TYPE_META = {
+  Pistol: { label: 'PISTOL', cls: 'buy-pistol' },
+  Eco: { label: 'ECO', cls: 'buy-eco' },
+  Force: { label: 'FORCE', cls: 'buy-force' },
+  FullBuy: { label: 'FULL BUY', cls: 'buy-full' },
+};
+
+function getBuyTypeMeta(buyType, roundNumber) {
+  if (buyType && BUY_TYPE_META[buyType]) return BUY_TYPE_META[buyType];
+  if (roundNumber === 1 || roundNumber === 13) return BUY_TYPE_META.Pistol;
+  return BUY_TYPE_META.FullBuy;
+}
+
+// Precomputed 256-step thermal palette: transparent -> yellow -> orange -> bright red
+const HEATMAP_LUT = (() => {
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 1; i < 256; i++) {
+    const t = i / 255;
+    let r = 254;
+    let g = 240;
+    let b = 70;
+    let a = 0;
+
+    if (t < 0.35) {
+      // Soft translucent yellow (#FDE047)
+      const k = t / 0.35;
+      r = 253;
+      g = Math.round(238 - k * 24);
+      b = Math.round(92 - k * 42);
+      a = Math.round(k * 165);
+    } else if (t < 0.7) {
+      // Yellow -> bright orange (#FB923C -> #F97316)
+      const k = (t - 0.35) / 0.35;
+      r = 252;
+      g = Math.round(214 - k * 116);
+      b = Math.round(50 - k * 24);
+      a = Math.round(165 + k * 45);
+    } else {
+      // Orange -> intense crimson red (#FF2A44)
+      const k = (t - 0.7) / 0.3;
+      r = 255;
+      g = Math.round(98 - k * 66);
+      b = Math.round(26 + k * 34);
+      a = Math.round(210 + k * 32);
+    }
+
+    lut[i * 4] = r;
+    lut[i * 4 + 1] = g;
+    lut[i * 4 + 2] = b;
+    lut[i * 4 + 3] = a;
+  }
+  return lut;
+})();
 
 const TRAJECTORY_FILTERS = [
   { key: 'all', label: 'Усі' },
@@ -23,6 +80,18 @@ const TRAJECTORY_FILTERS = [
   { key: 'Flash', label: 'Флеш' },
   { key: 'Molotov', label: 'Молік' },
   { key: 'HE', label: 'HE' },
+];
+
+const HEATMAP_TYPE_FILTERS = [
+  { key: 'death', label: 'Мої смерті' },
+  { key: 'kill', label: 'Мої фраги' },
+  { key: 'all', label: 'Усе разом' },
+];
+
+const HEATMAP_SIDE_FILTERS = [
+  { key: 'all', label: 'Усі' },
+  { key: 'CT', label: 'За CT' },
+  { key: 'T', label: 'За T' },
 ];
 
 const NADE_COLORS = {
@@ -319,10 +388,320 @@ function drawFullGrenadeTrajectory(ctx, grenade, project, options) {
   ctx.restore();
 }
 
+function getLiveDroppedBomb(frames, timeSeconds) {
+  if (!frames || frames.length === 0) return null;
+  let frame = frames[0];
+  if (timeSeconds >= frames[frames.length - 1].timeSeconds) {
+    frame = frames[frames.length - 1];
+  } else if (timeSeconds > frames[0].timeSeconds) {
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].timeSeconds <= timeSeconds) lo = mid;
+      else hi = mid;
+    }
+    frame = frames[lo];
+  }
+  if (frame.droppedBombX != null && frame.droppedBombY != null) {
+    return { x: frame.droppedBombX, y: frame.droppedBombY };
+  }
+  return null;
+}
+
+function drawCarrierC4Icon(ctx, px, py, playerRadius) {
+  const bx = px + playerRadius + 3;
+  const by = py - playerRadius - 7;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(bx - 10, by - 7, 20, 14, 3);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#08080A';
+  ctx.stroke();
+
+  ctx.fillStyle = '#08080A';
+  ctx.font = '800 9.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('C4', bx, by + 0.5);
+  ctx.restore();
+}
+
+function drawDroppedC4Icon(ctx, px, py) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(px, py, 16, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.2)';
+  ctx.fill();
+  ctx.setLineDash([4, 3]);
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.roundRect(px - 12, py - 8, 24, 16, 4);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#08080A';
+  ctx.stroke();
+
+  ctx.fillStyle = '#08080A';
+  ctx.font = '800 10.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('C4', px, py + 0.5);
+  ctx.restore();
+}
+
+function drawPlantedBombOverlay(ctx, bombHud, project, pulse) {
+  if (!bombHud || bombHud.plantX == null || bombHud.plantY == null) return;
+  const pt = project(bombHud.plantX, bombHud.plantY);
+  if (!pt) return;
+
+  ctx.save();
+
+  if (bombHud.phase === 'planted') {
+    const isCritical = bombHud.urgency === 'critical';
+    const isWarning = bombHud.urgency === 'warning';
+    const ringMax = isCritical ? 38 : isWarning ? 34 : 30;
+    const pulseR = 16 + pulse * (ringMax - 16);
+
+    // Expanding red pulse ring
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 42, 68, ${(0.95 - pulse * 0.72).toFixed(2)})`;
+    ctx.lineWidth = isCritical ? 3.5 : 2.6;
+    ctx.stroke();
+
+    // Inner glow
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 17, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 42, 68, 0.28)';
+    ctx.fill();
+
+    // Active Defuse cyan circular progress arc (0 -> 2*PI)
+    if (bombHud.activeDefuse) {
+      const { progress, durationSeconds, hasEnoughTime } = bombHud.activeDefuse;
+      const defR = 26;
+
+      // Track ring
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, defR, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      // Progress arc
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, defR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+      ctx.strokeStyle = hasEnoughTime ? '#38BDF8' : '#F43F5E';
+      ctx.lineWidth = 4.8;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = hasEnoughTime ? 'rgba(56, 189, 248, 0.9)' : 'rgba(244, 63, 94, 0.9)';
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // DEFUSING pill above bomb
+      const defLabel = hasEnoughTime
+        ? `DEFUSING (${durationSeconds}s)`
+        : `DEFUSING (${durationSeconds}s) · NO TIME`;
+      ctx.font = '800 12px "JetBrains Mono", monospace';
+      const padX = 9;
+      const pillW = Math.ceil(ctx.measureText(defLabel).width) + padX * 2;
+      const pillH = 22;
+      const pillX = Math.max(8, Math.min(RADAR_SIZE - pillW - 8, pt.x - pillW / 2));
+      const pillY = pt.y - 54 > 8 ? pt.y - 54 : pt.y + 34;
+
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+      ctx.fillStyle = 'rgba(8, 8, 12, 0.92)';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = hasEnoughTime ? '#38BDF8' : '#FF2A44';
+      ctx.stroke();
+
+      ctx.fillStyle = hasEnoughTime ? '#7DD3FC' : '#FDA4AF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(defLabel, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+    }
+
+    // Solid red C4 badge
+    ctx.beginPath();
+    ctx.roundRect(pt.x - 14, pt.y - 10, 28, 20, 5);
+    ctx.fillStyle = '#FF2A44';
+    ctx.shadowColor = 'rgba(255, 42, 68, 0.9)';
+    ctx.shadowBlur = 12;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 11.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(bombHud.site ? `C4` : 'C4', pt.x, pt.y + 0.5);
+
+    // Compact remaining countdown label right below C4
+    const timerTxt = `${bombHud.remaining.toFixed(1)}s`;
+    ctx.font = '800 11.5px "JetBrains Mono", monospace';
+    const tw = Math.ceil(ctx.measureText(timerTxt).width) + 10;
+    ctx.beginPath();
+    ctx.roundRect(pt.x - tw / 2, pt.y + 14, tw, 17, 4);
+    ctx.fillStyle = 'rgba(8, 8, 12, 0.9)';
+    ctx.fill();
+    ctx.fillStyle = isCritical ? '#FF2A44' : isWarning ? '#FBBF24' : '#F8FAFC';
+    ctx.fillText(timerTxt, pt.x, pt.y + 22.5);
+  } else if (bombHud.phase === 'defused') {
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 18, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+    ctx.fill();
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = '#22C55E';
+    ctx.stroke();
+
+    ctx.fillStyle = '#4ADE80';
+    ctx.font = '800 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✓ C4', pt.x, pt.y + 0.5);
+  } else if (bombHud.phase === 'exploded') {
+    const grad = ctx.createRadialGradient(pt.x, pt.y, 6, pt.x, pt.y, 58);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+    grad.addColorStop(0.35, 'rgba(255, 42, 68, 0.72)');
+    grad.addColorStop(0.75, 'rgba(249, 115, 22, 0.35)');
+    grad.addColorStop(1, 'rgba(255, 42, 68, 0)');
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 58, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawHeatmapOverlay(ctx, projectedPoints, activeCluster) {
+  if (!projectedPoints || projectedPoints.length === 0) return;
+
+  const off = document.createElement('canvas');
+  off.width = HEATMAP_GRID_SIZE;
+  off.height = HEATMAP_GRID_SIZE;
+  const octx = off.getContext('2d');
+  if (!octx) return;
+
+  const ratio = HEATMAP_GRID_SIZE / RADAR_SIZE;
+  const spotRadius = 15; // 15px on 256 grid = 60px thermal radius on 1024 canvas
+  const pointAlpha = projectedPoints.length > 24 ? 0.32 : projectedPoints.length > 10 ? 0.42 : 0.55;
+
+  for (const pt of projectedPoints) {
+    const gx = pt.x * ratio;
+    const gy = pt.y * ratio;
+    const grad = octx.createRadialGradient(gx, gy, 0, gx, gy, spotRadius);
+    grad.addColorStop(0, `rgba(0, 0, 0, ${pointAlpha})`);
+    grad.addColorStop(0.55, `rgba(0, 0, 0, ${(pointAlpha * 0.48).toFixed(2)})`);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    octx.fillStyle = grad;
+    octx.beginPath();
+    octx.arc(gx, gy, spotRadius, 0, Math.PI * 2);
+    octx.fill();
+  }
+
+  const imgData = octx.getImageData(0, 0, HEATMAP_GRID_SIZE, HEATMAP_GRID_SIZE);
+  const data = imgData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a === 0) continue;
+    const lutIdx = a * 4;
+    data[i] = HEATMAP_LUT[lutIdx];
+    data[i + 1] = HEATMAP_LUT[lutIdx + 1];
+    data[i + 2] = HEATMAP_LUT[lutIdx + 2];
+    data[i + 3] = HEATMAP_LUT[lutIdx + 3];
+  }
+  octx.putImageData(imgData, 0, 0);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, RADAR_SIZE, RADAR_SIZE);
+
+  // Subtle pinpoint markers so exact event spots are readable inside heat clouds
+  for (const pt of projectedPoints) {
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = pt.type === 'kill' ? 'rgba(74, 222, 128, 0.85)' : 'rgba(255, 255, 255, 0.82)';
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(8, 8, 12, 0.85)';
+    ctx.stroke();
+  }
+
+  // Highlight hovered hotspot cluster
+  if (activeCluster) {
+    ctx.beginPath();
+    ctx.arc(activeCluster.x, activeCluster.y, HEATMAP_HOVER_RADIUS_PX, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 42, 68, 0.14)';
+    ctx.fill();
+    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.restore();
+}
+
+function buildHeatmapClusters(projectedPoints) {
+  const clusters = [];
+  const used = new Array(projectedPoints.length).fill(false);
+
+  for (let i = 0; i < projectedPoints.length; i++) {
+    if (used[i]) continue;
+    const seed = projectedPoints[i];
+    const members = [seed];
+    used[i] = true;
+
+    for (let j = i + 1; j < projectedPoints.length; j++) {
+      if (used[j]) continue;
+      if (Math.hypot(projectedPoints[j].x - seed.x, projectedPoints[j].y - seed.y) <= HEATMAP_HOVER_RADIUS_PX * 1.15) {
+        members.push(projectedPoints[j]);
+        used[j] = true;
+      }
+    }
+
+    const avgX = members.reduce((s, m) => s + m.x, 0) / members.length;
+    const avgY = members.reduce((s, m) => s + m.y, 0) / members.length;
+    const deaths = members.filter((m) => m.type === 'death').length;
+    const kills = members.filter((m) => m.type === 'kill').length;
+    const rounds = [...new Set(members.map((m) => m.roundNumber))].sort((a, b) => a - b);
+
+    clusters.push({
+      id: `hc-${i}`,
+      x: avgX,
+      y: avgY,
+      total: members.length,
+      deaths,
+      kills,
+      rounds,
+    });
+  }
+
+  clusters.sort((a, b) => b.total - a.total || b.deaths - a.deaths);
+  return clusters.slice(0, 5);
+}
+
 export default function RadarMap({
   mapName,
   targetSteamId,
   radarEvents = [],
+  heatmapPoints = [],
   roundReplays = [],
   selectedRound,
   onSelectRound,
@@ -340,8 +719,10 @@ export default function RadarMap({
     [roundReplays]
   );
 
-  const [viewMode, setViewMode] = useState(hasReplayData ? 'replay' : 'overview');
+  const [viewMode, setViewMode] = useState(hasReplayData ? 'replay' : 'heatmap');
   const [overviewFilter, setOverviewFilter] = useState('all');
+  const [heatmapTypeFilter, setHeatmapTypeFilter] = useState('death');
+  const [heatmapSideFilter, setHeatmapSideFilter] = useState('all');
   // Static full-round trajectories OFF by default — dynamic time-synced trajectories are active!
   const [showAllStaticTrajectories, setShowAllStaticTrajectories] = useState(false);
   const [trajectoryFilter, setTrajectoryFilter] = useState('all');
@@ -349,6 +730,8 @@ export default function RadarMap({
 
   const [radarImg, setRadarImg] = useState(null);
   const [hoveredIndex, setHoveredIndex] = useState(null);
+  const [hoveredHeatmapCluster, setHoveredHeatmapCluster] = useState(null);
+  const [sidebarHoveredCluster, setSidebarHoveredCluster] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -491,11 +874,147 @@ export default function RadarMap({
 
   useEffect(() => {
     setHoveredIndex(null);
-  }, [overviewFilter, viewMode, mapName]);
+    setHoveredHeatmapCluster(null);
+    setSidebarHoveredCluster(null);
+  }, [overviewFilter, heatmapTypeFilter, heatmapSideFilter, viewMode, mapName]);
+
+  // Normalized heatmap dataset (uses backend heatmapPoints or falls back to radarEvents)
+  const normalizedHeatmapPoints = useMemo(() => {
+    if (heatmapPoints && heatmapPoints.length > 0) {
+      return heatmapPoints;
+    }
+    const derived = [];
+    for (const ev of radarEvents) {
+      if (ev.isPlayerKill && ev.attackerX != null && ev.attackerY != null) {
+        derived.push({
+          x: ev.attackerX,
+          y: ev.attackerY,
+          type: 'kill',
+          side: ev.playerSide || 'Unknown',
+          roundNumber: ev.roundNumber,
+        });
+      } else if (!ev.isPlayerKill && ev.victimX != null && ev.victimY != null) {
+        derived.push({
+          x: ev.victimX,
+          y: ev.victimY,
+          type: 'death',
+          side: ev.playerSide || 'Unknown',
+          roundNumber: ev.roundNumber,
+        });
+      }
+    }
+    return derived;
+  }, [heatmapPoints, radarEvents]);
+
+  const heatmapCounts = useMemo(() => {
+    let deaths = 0;
+    let kills = 0;
+    let ct = 0;
+    let t = 0;
+    for (const p of normalizedHeatmapPoints) {
+      if (p.type === 'kill') kills++;
+      else deaths++;
+      if (p.side === 'CT') ct++;
+      else if (p.side === 'T') t++;
+    }
+    return { all: normalizedHeatmapPoints.length, deaths, kills, ct, t };
+  }, [normalizedHeatmapPoints]);
+
+  const projectedHeatmapPoints = useMemo(() => {
+    return normalizedHeatmapPoints
+      .filter((p) => {
+        if (heatmapTypeFilter !== 'all' && p.type !== heatmapTypeFilter) return false;
+        if (heatmapSideFilter !== 'all' && p.side !== heatmapSideFilter) return false;
+        return true;
+      })
+      .map((p) => {
+        const pt = project(p.x, p.y);
+        if (!pt) return null;
+        return { ...p, x: pt.x, y: pt.y };
+      })
+      .filter(Boolean);
+  }, [normalizedHeatmapPoints, heatmapTypeFilter, heatmapSideFilter, project]);
+
+  const topHeatmapClusters = useMemo(
+    () => buildHeatmapClusters(projectedHeatmapPoints),
+    [projectedHeatmapPoints]
+  );
 
   const livePlayers = useMemo(() => {
     if (viewMode !== 'replay' || !activeRoundReplay) return [];
     return getInterpolatedPlayers(activeRoundReplay.frames, currentTime);
+  }, [viewMode, activeRoundReplay, currentTime]);
+
+  const liveDroppedBomb = useMemo(() => {
+    if (viewMode !== 'replay' || !activeRoundReplay) return null;
+    if (
+      activeRoundReplay.bombState?.plantTimeSeconds != null &&
+      currentTime >= activeRoundReplay.bombState.plantTimeSeconds
+    ) {
+      return null;
+    }
+    return getLiveDroppedBomb(activeRoundReplay.frames, currentTime);
+  }, [viewMode, activeRoundReplay, currentTime]);
+
+  const liveBombHud = useMemo(() => {
+    const bomb = activeRoundReplay?.bombState;
+    if (viewMode !== 'replay' || !bomb || bomb.plantTimeSeconds == null) return null;
+    if (currentTime < bomb.plantTimeSeconds) return null;
+
+    if (bomb.defusedTimeSeconds != null && currentTime >= bomb.defusedTimeSeconds) {
+      return {
+        phase: 'defused',
+        site: bomb.site,
+        plantX: bomb.plantX,
+        plantY: bomb.plantY,
+        defusedAt: bomb.defusedTimeSeconds,
+      };
+    }
+
+    if (bomb.explodeTimeSeconds != null && currentTime >= bomb.explodeTimeSeconds) {
+      return {
+        phase: 'exploded',
+        site: bomb.site,
+        plantX: bomb.plantX,
+        plantY: bomb.plantY,
+        explodedAt: bomb.explodeTimeSeconds,
+      };
+    }
+
+    const elapsed = currentTime - bomb.plantTimeSeconds;
+    const remaining = Math.max(0, C4_TIMER_SECONDS - elapsed);
+    const urgency = remaining < 5 ? 'critical' : remaining < 10 ? 'warning' : 'normal';
+
+    let activeDefuse = null;
+    for (const att of bomb.defuseAttempts || []) {
+      const start = att.startTimeSeconds ?? 0;
+      const end = att.endTimeSeconds ?? start;
+      const effectiveEnd = Math.max(end, start + 0.2);
+      if (currentTime >= start && currentTime <= effectiveEnd) {
+        const dur = att.durationSeconds || (att.hasKit ? 5 : 10);
+        const defElapsed = Math.max(0, currentTime - start);
+        const progress = Math.max(0, Math.min(1, defElapsed / dur));
+        const defRemaining = Math.max(0, dur - defElapsed);
+        activeDefuse = {
+          ...att,
+          durationSeconds: dur,
+          progress,
+          defRemaining,
+          hasEnoughTime: defRemaining <= remaining + 0.15,
+        };
+        break;
+      }
+    }
+
+    return {
+      phase: 'planted',
+      site: bomb.site,
+      plantX: bomb.plantX,
+      plantY: bomb.plantY,
+      remaining,
+      urgency,
+      activeDefuse,
+    };
   }, [viewMode, activeRoundReplay, currentTime]);
 
   const aliveCounts = useMemo(() => {
@@ -910,8 +1429,45 @@ export default function RadarMap({
         ctx.fillStyle = isTarget ? '#FDA4AF' : '#F8FAFC';
         ctx.fillText(label, pt.x, barY + 15);
         ctx.restore();
+
+        // Compact yellow C4 icon next to bomb carrier (before plant)
+        if (p.hasBomb && !liveBombHud) {
+          drawCarrierC4Icon(ctx, pt.x, pt.y, r);
+        }
       }
 
+      // 7. Dropped C4 on ground (if not carried and not planted)
+      if (liveDroppedBomb && !liveBombHud) {
+        const dropPt = project(liveDroppedBomb.x, liveDroppedBomb.y);
+        if (dropPt) {
+          drawDroppedC4Icon(ctx, dropPt.x, dropPt.y);
+        }
+      }
+
+      // 8. Planted C4 beacon, countdown & active cyan defuse progress arc
+      if (liveBombHud) {
+        const pulseSpeed =
+          liveBombHud.urgency === 'critical' ? 10 : liveBombHud.urgency === 'warning' ? 6 : 3.5;
+        const pulse = (Math.sin(currentTime * pulseSpeed * Math.PI * 0.5) + 1) / 2;
+        drawPlantedBombOverlay(ctx, liveBombHud, project, pulse);
+      }
+
+      return;
+    }
+
+    // Heatmap Mode (Thermal Position Density)
+    if (viewMode === 'heatmap') {
+      ctx.clearRect(0, 0, RADAR_SIZE, RADAR_SIZE);
+
+      if (radarImg) {
+        ctx.drawImage(radarImg, 0, 0, RADAR_SIZE, RADAR_SIZE);
+        ctx.fillStyle = 'rgba(8, 8, 10, 0.36)';
+        ctx.fillRect(0, 0, RADAR_SIZE, RADAR_SIZE);
+      } else {
+        drawFallbackGrid(ctx, RADAR_SIZE, mapName);
+      }
+
+      drawHeatmapOverlay(ctx, projectedHeatmapPoints, hoveredHeatmapCluster || sidebarHoveredCluster);
       return;
     }
 
@@ -1028,6 +1584,8 @@ export default function RadarMap({
     viewMode,
     activeRoundReplay,
     livePlayers,
+    liveDroppedBomb,
+    liveBombHud,
     currentTime,
     radarImg,
     mapName,
@@ -1038,21 +1596,67 @@ export default function RadarMap({
     trajectoryFilter,
     highlightedGrenadeId,
     highlightedGrenade,
+    projectedHeatmapPoints,
+    hoveredHeatmapCluster,
+    sidebarHoveredCluster,
     projectedOverviewMarkers,
     hoveredIndex,
   ]);
 
   const handleMouseMove = (e) => {
-    if (viewMode !== 'overview') return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container || projectedOverviewMarkers.length === 0) return;
+    if (!canvas || !container) return;
 
     const rect = canvas.getBoundingClientRect();
     const scaleX = RADAR_SIZE / rect.width;
     const scaleY = RADAR_SIZE / rect.height;
     const mx = (e.clientX - rect.left) * scaleX;
     const my = (e.clientY - rect.top) * scaleY;
+
+    if (viewMode === 'heatmap') {
+      if (projectedHeatmapPoints.length === 0) {
+        setHoveredHeatmapCluster(null);
+        return;
+      }
+
+      const hitMembers = projectedHeatmapPoints.filter(
+        (pt) => Math.hypot(pt.x - mx, pt.y - my) <= HEATMAP_HOVER_RADIUS_PX
+      );
+
+      if (hitMembers.length === 0) {
+        setHoveredHeatmapCluster(null);
+        return;
+      }
+
+      const avgX = hitMembers.reduce((s, m) => s + m.x, 0) / hitMembers.length;
+      const avgY = hitMembers.reduce((s, m) => s + m.y, 0) / hitMembers.length;
+      const deaths = hitMembers.filter((m) => m.type === 'death').length;
+      const kills = hitMembers.filter((m) => m.type === 'kill').length;
+      const ctCount = hitMembers.filter((m) => m.side === 'CT').length;
+      const tCount = hitMembers.filter((m) => m.side === 'T').length;
+      const rounds = [...new Set(hitMembers.map((m) => m.roundNumber))].sort((a, b) => a - b);
+
+      setHoveredHeatmapCluster({
+        x: avgX,
+        y: avgY,
+        total: hitMembers.length,
+        deaths,
+        kills,
+        ctCount,
+        tCount,
+        rounds,
+      });
+
+      const containerRect = container.getBoundingClientRect();
+      setTooltipPos({
+        x: e.clientX - containerRect.left,
+        y: e.clientY - containerRect.top,
+      });
+      return;
+    }
+
+    if (viewMode !== 'overview' || projectedOverviewMarkers.length === 0) return;
 
     let closestIdx = null;
     let closestDistSq = HOVER_HIT_RADIUS_PX * HOVER_HIT_RADIUS_PX;
@@ -1079,6 +1683,7 @@ export default function RadarMap({
 
   const handleMouseLeave = () => {
     setHoveredIndex(null);
+    setHoveredHeatmapCluster(null);
   };
 
   const hoveredEvent =
@@ -1144,13 +1749,21 @@ export default function RadarMap({
     };
   }, [highlightedGrenade]);
 
+  const activeBuyMeta = activeRoundReplay
+    ? getBuyTypeMeta(activeRoundReplay.buyType, activeRoundReplay.roundNumber)
+    : null;
+
   return (
     <section className="panel radar-panel">
       <div className="panel-header radar-header">
         <div className="radar-header-text">
           <div className="radar-title-row">
             <h3 className="panel-title">
-              {viewMode === 'replay' ? '2D-реплей раунду (Refrag View)' : 'Загальна карта дуелей матчу'}
+              {viewMode === 'replay'
+                ? '2D-реплей раунду (Refrag View)'
+                : viewMode === 'heatmap'
+                  ? 'Теплова карта позицій (Heatmap)'
+                  : 'Загальна карта дуелей матчу'}
             </h3>
             <span className="pill pill-crimson mono">
               {mapConfig ? `${mapConfig.label} (${mapKey})` : mapName || 'Unknown'}
@@ -1167,8 +1780,10 @@ export default function RadarMap({
           </div>
           <p className="panel-subtitle">
             {viewMode === 'replay'
-              ? 'Живе відтворення раунду: гравці, динамічні траєкторії гранат у польоті, дими, моліки й синхронізований CS2 кілфід.'
-              : 'Наведіть на точку, щоб побачити вектор пострілу, раунд, час та зброю. Пульсуючі червоні точки — ранні смерті <25с.'}
+              ? 'Живе відтворення раунду: гравці, C4 і дефʼюз, динамічні траєкторії гранат у польоті та синхронізований CS2 кілфід.'
+              : viewMode === 'heatmap'
+                ? 'Теплова карта скупчення твоїх смертей та фрагів. Наводь на гарячі плями, щоб побачити кількість подій і номери раундів.'
+                : 'Наведіть на точку, щоб побачити вектор пострілу, раунд, час та зброю. Пульсуючі червоні точки — ранні смерті <25с.'}
           </p>
         </div>
 
@@ -1180,7 +1795,17 @@ export default function RadarMap({
               onClick={() => setViewMode('replay')}
               disabled={!hasReplayData}
             >
-              ▶ 2D-реплей раунду
+              ▶ 2D-Реплей раунду
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${viewMode === 'heatmap' ? 'active' : ''}`}
+              onClick={() => {
+                setIsPlaying(false);
+                setViewMode('heatmap');
+              }}
+            >
+              🔥 Теплова карта (Heatmap)
             </button>
             <button
               type="button"
@@ -1215,13 +1840,23 @@ export default function RadarMap({
                 onChange={(e) => onSelectRound?.(Number(e.target.value))}
                 aria-label="Вибір раунду для 2D-реплею"
               >
-                {roundReplays.map((r) => (
-                  <option key={r.roundNumber} value={r.roundNumber}>
-                    Раунд {r.roundNumber} · {r.playerSide} ·{' '}
-                    {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
-                    {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат)
-                  </option>
-                ))}
+                {roundReplays.map((r) => {
+                  const bm = getBuyTypeMeta(r.buyType, r.roundNumber);
+                  const bombTag = r.bombState?.defusedTimeSeconds
+                    ? ' · C4 Defused'
+                    : r.bombState?.explodeTimeSeconds
+                      ? ' · C4 Boom'
+                      : r.bombState?.plantTimeSeconds
+                        ? ' · C4 Plant'
+                        : '';
+                  return (
+                    <option key={r.roundNumber} value={r.roundNumber}>
+                      R{r.roundNumber} [{bm.label}] · {r.playerSide} ·{' '}
+                      {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
+                      {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат{bombTag})
+                    </option>
+                  );
+                })}
               </select>
               <button
                 type="button"
@@ -1235,6 +1870,18 @@ export default function RadarMap({
             </div>
 
             <div className="replay-round-badges mono">
+              {activeBuyMeta && (
+                <span
+                  className={`buy-badge ${activeBuyMeta.cls}`}
+                  title={
+                    activeRoundReplay.teamEquipmentValue
+                      ? `Закуп команди: $${activeRoundReplay.teamEquipmentValue.toLocaleString('en-US')} vs Ворог: $${(activeRoundReplay.enemyEquipmentValue || 0).toLocaleString('en-US')}`
+                      : activeBuyMeta.label
+                  }
+                >
+                  {activeBuyMeta.label}
+                </span>
+              )}
               <span className={`side-tag side-${(activeRoundReplay.playerSide || '').toLowerCase()}`}>
                 ВИ: {activeRoundReplay.playerSide}
               </span>
@@ -1277,6 +1924,44 @@ export default function RadarMap({
             </div>
           </div>
         </>
+      ) : viewMode === 'heatmap' ? (
+        <div className="overview-filter-bar heatmap-filter-bar">
+          <div className="filter-tabs" role="tablist" aria-label="Тип подій теплової карти">
+            {HEATMAP_TYPE_FILTERS.map((f) => {
+              const count =
+                f.key === 'death'
+                  ? heatmapCounts.deaths
+                  : f.key === 'kill'
+                    ? heatmapCounts.kills
+                    : heatmapCounts.all;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  className={`filter-tab ${f.key === 'death' ? 'danger' : f.key === 'kill' ? 'good' : ''} ${
+                    heatmapTypeFilter === f.key ? 'active' : ''
+                  }`}
+                  onClick={() => setHeatmapTypeFilter(f.key)}
+                >
+                  {f.label} <span className="mono">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="traj-filter-pills" role="group" aria-label="Фільтр сторони теплової карти">
+            {HEATMAP_SIDE_FILTERS.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                className={`traj-pill ${heatmapSideFilter === s.key ? 'active' : ''}`}
+                onClick={() => setHeatmapSideFilter(s.key)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
       ) : (
         <div className="overview-filter-bar">
           <div className="filter-tabs" role="tablist" aria-label="Фільтри дуелей">
@@ -1319,14 +2004,39 @@ export default function RadarMap({
               ref={canvasRef}
               width={RADAR_SIZE}
               height={RADAR_SIZE}
-              className={`radar-canvas ${hoveredEvent ? 'cursor-pointer' : ''}`}
+              className={`radar-canvas ${hoveredEvent || hoveredHeatmapCluster ? 'cursor-pointer' : ''}`}
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
             />
 
             {viewMode === 'replay' && activeRoundReplay && (
-              <div className="radar-hud-clock mono">
-                {formatClock(currentTime)}
+              <div className="radar-hud-top-right">
+                {liveBombHud?.phase === 'planted' && (
+                  <div className={`c4-hud-badge urgency-${liveBombHud.urgency} mono`}>
+                    <span>C4{liveBombHud.site ? ` ${liveBombHud.site}` : ''}</span>
+                    <span>·</span>
+                    <strong>{liveBombHud.remaining.toFixed(1)}s</strong>
+                  </div>
+                )}
+                {liveBombHud?.activeDefuse && (
+                  <div
+                    className={`defuse-hud-badge mono ${
+                      liveBombHud.activeDefuse.hasEnoughTime ? '' : 'no-time'
+                    }`}
+                  >
+                    DEFUSING ({liveBombHud.activeDefuse.durationSeconds}s) ·{' '}
+                    {liveBombHud.activeDefuse.defRemaining.toFixed(1)}s
+                  </div>
+                )}
+                {liveBombHud?.phase === 'defused' && (
+                  <div className="c4-hud-badge is-defused mono">✓ C4 DEFUSED</div>
+                )}
+                {liveBombHud?.phase === 'exploded' && (
+                  <div className="c4-hud-badge is-exploded mono">✹ C4 EXPLODED</div>
+                )}
+                <div className="radar-hud-clock mono">
+                  {formatClock(currentTime)}
+                </div>
               </div>
             )}
 
@@ -1416,6 +2126,47 @@ export default function RadarMap({
                 )}
               </div>
             )}
+
+            {viewMode === 'heatmap' && hoveredHeatmapCluster && (
+              <div
+                className="radar-tooltip heatmap-tooltip"
+                style={{
+                  left: `${Math.min(
+                    Math.max(tooltipPos.x + 14, 12),
+                    (containerRef.current?.clientWidth || 460) - 225
+                  )}px`,
+                  top: `${Math.max(tooltipPos.y - 12, 12)}px`,
+                }}
+              >
+                <div className="radar-tooltip-head">
+                  <span
+                    className={`radar-tooltip-badge ${
+                      hoveredHeatmapCluster.deaths >= hoveredHeatmapCluster.kills ? 'death' : 'kill'
+                    }`}
+                  >
+                    Гаряча зона · {hoveredHeatmapCluster.total} подій
+                  </span>
+                </div>
+                {hoveredHeatmapCluster.deaths > 0 && (
+                  <div className="radar-tooltip-row">
+                    <span className="muted">Смертей тут:</span>
+                    <strong className="text-danger mono">{hoveredHeatmapCluster.deaths}</strong>
+                  </div>
+                )}
+                {hoveredHeatmapCluster.kills > 0 && (
+                  <div className="radar-tooltip-row">
+                    <span className="muted">Фрагів тут:</span>
+                    <strong className="text-good mono">{hoveredHeatmapCluster.kills}</strong>
+                  </div>
+                )}
+                <div className="radar-tooltip-row">
+                  <span className="muted">Раунди:</span>
+                  <span className="mono">
+                    {hoveredHeatmapCluster.rounds.map((r) => `R${r}`).join(', ')}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {viewMode === 'replay' && activeRoundReplay && (
@@ -1482,6 +2233,32 @@ export default function RadarMap({
                       />
                     );
                   })}
+                  {activeRoundReplay.bombState?.plantTimeSeconds != null && (
+                    <span
+                      className="scrubber-pin pin-c4-plant"
+                      style={{
+                        left: `${Math.min(
+                          100,
+                          Math.max(0, (activeRoundReplay.bombState.plantTimeSeconds / timelineMax) * 100)
+                        )}%`,
+                      }}
+                      title={`${formatClock(activeRoundReplay.bombState.plantTimeSeconds)} · C4 встановлено${
+                        activeRoundReplay.bombState.site ? ` (${activeRoundReplay.bombState.site})` : ''
+                      }`}
+                    />
+                  )}
+                  {activeRoundReplay.bombState?.defusedTimeSeconds != null && (
+                    <span
+                      className="scrubber-pin pin-c4-defused"
+                      style={{
+                        left: `${Math.min(
+                          100,
+                          Math.max(0, (activeRoundReplay.bombState.defusedTimeSeconds / timelineMax) * 100)
+                        )}%`,
+                      }}
+                      title={`${formatClock(activeRoundReplay.bombState.defusedTimeSeconds)} · C4 розміновано`}
+                    />
+                  )}
                   {(activeRoundReplay.grenades || []).map((g, idx) => {
                     const { det } = getGrenadeTimings(g);
                     const pct = Math.min(100, Math.max(0, (det / timelineMax) * 100));
@@ -1529,11 +2306,22 @@ export default function RadarMap({
                 <span className="cl-item"><span className="cl-dot t-dot" />T</span>
                 <span className="cl-item"><span className="cl-dot target-dot" />Ви</span>
                 <span className="cl-sep" />
+                <span className="cl-item"><span className="cl-c4-carry" />C4</span>
+                <span className="cl-item"><span className="cl-c4-defuse" />Дефʼюз</span>
+                <span className="cl-sep" />
                 <span className="cl-item"><span className="cl-line line-smoke" />Smoke</span>
                 <span className="cl-item"><span className="cl-line line-flash" />Flash</span>
                 <span className="cl-item"><span className="cl-line line-molotov" />Molotov</span>
                 <span className="cl-item"><span className="cl-line line-he" />HE</span>
                 <span className="cl-item"><span className="cl-bounce" />Відскік</span>
+              </>
+            ) : viewMode === 'heatmap' ? (
+              <>
+                <span className="cl-item">Низька щільність</span>
+                <span className="heatmap-scale-bar" aria-hidden="true" />
+                <span className="cl-item">Гаряча зона (скупчення)</span>
+                <span className="cl-sep" />
+                <span className="cl-item">Наводь на плями, щоб побачити раунди</span>
               </>
             ) : (
               <>
@@ -1546,7 +2334,7 @@ export default function RadarMap({
           </div>
         </div>
 
-        {/* Right Column (320px): Live CS2-style Killfeed or Duel Summary */}
+        {/* Right Column (320px): Live CS2-style Killfeed, Heatmap Hotspots, or Duel Summary */}
         <aside className="radar-sidebar">
           {viewMode === 'replay' && activeRoundReplay ? (
             <div className="radar-stats-card killfeed-panel">
@@ -1625,6 +2413,68 @@ export default function RadarMap({
               <p className="killfeed-hint">
                 Клік по події перемотує реплей за 2.5с до дуелі.
               </p>
+            </div>
+          ) : viewMode === 'heatmap' ? (
+            <div className="radar-stats-card heatmap-sidebar-card">
+              <h4 className="radar-side-title">Аналіз теплової карти</h4>
+              <div className="radar-stat-row">
+                <span>Точок на карті</span>
+                <strong className="mono">{projectedHeatmapPoints.length}</strong>
+              </div>
+              <div className="radar-stat-row">
+                <span>Усього смертей / фрагів</span>
+                <strong className="mono">
+                  <span className="text-danger">{heatmapCounts.deaths}</span> /{' '}
+                  <span className="text-good">{heatmapCounts.kills}</span>
+                </strong>
+              </div>
+              <div className="radar-stat-row">
+                <span>За CT / За T</span>
+                <strong className="mono">
+                  <span className="ct-txt">{heatmapCounts.ct}</span> /{' '}
+                  <span className="t-txt">{heatmapCounts.t}</span>
+                </strong>
+              </div>
+
+              <div className="hotspot-section">
+                <h5 className="hotspot-heading">Найгарячіші зони</h5>
+                {topHeatmapClusters.length === 0 ? (
+                  <p className="radar-fallback-note">
+                    За обраним фільтром подій немає.
+                  </p>
+                ) : (
+                  <div className="hotspot-list">
+                    {topHeatmapClusters.map((c, idx) => {
+                      const isActive = sidebarHoveredCluster?.id === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={`hotspot-item ${isActive ? 'active' : ''}`}
+                          onMouseEnter={() => setSidebarHoveredCluster(c)}
+                          onMouseLeave={() => setSidebarHoveredCluster(null)}
+                          onFocus={() => setSidebarHoveredCluster(c)}
+                          onBlur={() => setSidebarHoveredCluster(null)}
+                        >
+                          <div className="hotspot-top">
+                            <span className="hotspot-rank mono">#{idx + 1}</span>
+                            <strong className="hotspot-count">
+                              {c.deaths > 0 && c.kills === 0
+                                ? `Помер ${c.deaths} раз(и)`
+                                : c.kills > 0 && c.deaths === 0
+                                  ? `${c.kills} фраг(и)`
+                                  : `${c.total} подій (${c.kills}K / ${c.deaths}D)`}
+                            </strong>
+                          </div>
+                          <span className="hotspot-rounds mono">
+                            Раунди: {c.rounds.map((r) => `R${r}`).join(', ')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div className="radar-stats-card">

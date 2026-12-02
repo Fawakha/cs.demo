@@ -952,13 +952,21 @@ function interpolateTrack(track, time) {
   return last;
 }
 
-function generateFrames(duration, actorConfigs) {
+function generateFrames(duration, actorConfigs, bombOptions = null) {
   const frames = [];
+  const plantTime = bombOptions?.plantTimeSeconds ?? null;
+  const carrierSteamId = bombOptions?.carrierSteamId ?? null;
+  const carrierDeath = bombOptions?.carrierDeathTime ?? null;
+  const dropPos = bombOptions?.droppedPos ?? null;
+
   for (let t = 0; t <= duration + 0.001; t = Math.round((t + 0.25) * 100) / 100) {
     const players = [];
+    const isPlanted = plantTime != null && t >= plantTime;
+
     for (const actor of actorConfigs) {
       if (actor.deathTime != null && t >= actor.deathTime) continue;
       const state = interpolateTrack(actor.track, t);
+      const hasBomb = !isPlanted && carrierSteamId != null && actor.steamId === carrierSteamId;
       players.push({
         steamId: actor.steamId,
         name: actor.name,
@@ -970,9 +978,18 @@ function generateFrames(duration, actorConfigs) {
         isAlive: true,
         activeWeapon: state.weapon,
         isFlashed: state.flashed,
+        hasBomb,
       });
     }
-    frames.push({ timeSeconds: t, players });
+
+    let droppedBombX = null;
+    let droppedBombY = null;
+    if (!isPlanted && carrierDeath != null && t >= carrierDeath && dropPos) {
+      droppedBombX = dropPos.x;
+      droppedBombY = dropPos.y;
+    }
+
+    frames.push({ timeSeconds: t, droppedBombX, droppedBombY, players });
   }
   return frames;
 }
@@ -1187,7 +1204,16 @@ function buildMockMirageReplays() {
       playerSide: 'CT',
       result: 'Win',
       winnerSide: 'CT',
-      frames: generateFrames(r1Duration, r1Actors),
+      buyType: 'Pistol',
+      enemyBuyType: 'Pistol',
+      teamEquipmentValue: 4100,
+      enemyEquipmentValue: 4200,
+      bombState: null,
+      frames: generateFrames(r1Duration, r1Actors, {
+        carrierSteamId: t[4].steamId,
+        carrierDeathTime: 34.4,
+        droppedPos: { x: -480, y: -1980 },
+      }),
       grenades: [
         {
           id: 'r1-g1',
@@ -1302,11 +1328,48 @@ function buildMockMirageReplays() {
     },
     {
       roundNumber: 5,
-      durationSeconds: r5Duration,
+      durationSeconds: 62,
       playerSide: 'CT',
       result: 'Win',
       winnerSide: 'CT',
-      frames: generateFrames(r5Duration, r5Actors),
+      buyType: 'FullBuy',
+      enemyBuyType: 'FullBuy',
+      teamEquipmentValue: 26400,
+      enemyEquipmentValue: 24800,
+      bombState: {
+        plantTimeSeconds: 36.5,
+        plantX: -480,
+        plantY: -1880,
+        site: 'A',
+        planterSteamId: t[2].steamId,
+        planterName: t[2].name,
+        explodeTimeSeconds: null,
+        defusedTimeSeconds: 60.0,
+        defuseAttempts: [
+          {
+            startTimeSeconds: 47.0,
+            endTimeSeconds: 49.0,
+            durationSeconds: 5.0,
+            defuserSteamId: ct[0].steamId,
+            defuserName: ct[0].name,
+            hasKit: true,
+            success: false,
+          },
+          {
+            startTimeSeconds: 55.0,
+            endTimeSeconds: 60.0,
+            durationSeconds: 5.0,
+            defuserSteamId: ct[0].steamId,
+            defuserName: ct[0].name,
+            hasKit: true,
+            success: true,
+          },
+        ],
+      },
+      frames: generateFrames(62, r5Actors, {
+        carrierSteamId: t[2].steamId,
+        plantTimeSeconds: 36.5,
+      }),
       grenades: [
         {
           id: 'r5-g1',
@@ -1449,7 +1512,35 @@ function buildMockMirageReplays() {
       playerSide: 'T',
       result: 'Win',
       winnerSide: 'T',
-      frames: generateFrames(r15Duration, r15Actors),
+      buyType: 'Force',
+      enemyBuyType: 'FullBuy',
+      teamEquipmentValue: 16800,
+      enemyEquipmentValue: 25100,
+      bombState: {
+        plantTimeSeconds: 45.5,
+        plantX: -540,
+        plantY: -1880,
+        site: 'A',
+        planterSteamId: ct[4].steamId,
+        planterName: ct[4].name,
+        explodeTimeSeconds: null,
+        defusedTimeSeconds: null,
+        defuseAttempts: [
+          {
+            startTimeSeconds: 54.0,
+            endTimeSeconds: 58.1,
+            durationSeconds: 10.0,
+            defuserSteamId: t[3].steamId,
+            defuserName: t[3].name,
+            hasKit: false,
+            success: false,
+          },
+        ],
+      },
+      frames: generateFrames(r15Duration, r15Actors, {
+        carrierSteamId: ct[4].steamId,
+        plantTimeSeconds: 45.5,
+      }),
       grenades: [
         {
           id: 'r15-g1',
@@ -1593,3 +1684,70 @@ function buildMockMirageReplays() {
     },
   ];
 }
+
+// Hydrate round economy Buy-types & HeatmapPoints on MOCK_DEMO_ANALYSIS
+const MOCK_ROUND_ECONOMY = {
+  1: { buyType: 'Pistol', enemyBuyType: 'Pistol', teamEq: 4100, enemyEq: 4200 },
+  2: { buyType: 'Force', enemyBuyType: 'Eco', teamEq: 17400, enemyEq: 6800 },
+  3: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 23900, enemyEq: 21500 },
+  4: { buyType: 'Eco', enemyBuyType: 'FullBuy', teamEq: 7200, enemyEq: 24400 },
+  5: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 26400, enemyEq: 24800 },
+  6: { buyType: 'FullBuy', enemyBuyType: 'Force', teamEq: 25200, enemyEq: 14600 },
+  7: { buyType: 'Force', enemyBuyType: 'FullBuy', teamEq: 15800, enemyEq: 23600 },
+  8: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 24900, enemyEq: 22900 },
+  9: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 26100, enemyEq: 24200 },
+  10: { buyType: 'Eco', enemyBuyType: 'FullBuy', teamEq: 6400, enemyEq: 25600 },
+  11: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 24500, enemyEq: 23800 },
+  12: { buyType: 'FullBuy', enemyBuyType: 'Force', teamEq: 25800, enemyEq: 16200 },
+  13: { buyType: 'Pistol', enemyBuyType: 'Pistol', teamEq: 4000, enemyEq: 4100 },
+  14: { buyType: 'Force', enemyBuyType: 'Force', teamEq: 15400, enemyEq: 18200 },
+  15: { buyType: 'Force', enemyBuyType: 'FullBuy', teamEq: 16800, enemyEq: 25100 },
+  16: { buyType: 'FullBuy', enemyBuyType: 'Eco', teamEq: 24100, enemyEq: 8400 },
+  17: { buyType: 'Eco', enemyBuyType: 'FullBuy', teamEq: 7600, enemyEq: 24900 },
+  18: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 24800, enemyEq: 25300 },
+  19: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 25600, enemyEq: 24700 },
+  20: { buyType: 'Force', enemyBuyType: 'FullBuy', teamEq: 14900, enemyEq: 26100 },
+  21: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 23900, enemyEq: 25400 },
+  22: { buyType: 'FullBuy', enemyBuyType: 'FullBuy', teamEq: 24700, enemyEq: 24600 },
+  23: { buyType: 'FullBuy', enemyBuyType: 'Force', teamEq: 25400, enemyEq: 17100 },
+};
+
+MOCK_DEMO_ANALYSIS.rounds.forEach((r) => {
+  const econ = MOCK_ROUND_ECONOMY[r.roundNumber] || {
+    buyType: 'FullBuy',
+    enemyBuyType: 'FullBuy',
+    teamEq: 24000,
+    enemyEq: 24000,
+  };
+  r.deaths = r.died ? 1 : 0;
+  r.headshots = (r.events || []).filter((e) => e.type === 'Kill' && e.headshot).length;
+  r.won = r.result === 'Win';
+  r.buyType = econ.buyType;
+  r.enemyBuyType = econ.enemyBuyType;
+  r.teamEquipmentValue = econ.teamEq;
+  r.enemyEquipmentValue = econ.enemyEq;
+});
+
+MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents
+  .map((ev) => {
+    if (ev.isPlayerKill && ev.attackerX != null && ev.attackerY != null) {
+      return {
+        x: ev.attackerX,
+        y: ev.attackerY,
+        type: 'kill',
+        side: ev.playerSide || 'CT',
+        roundNumber: ev.roundNumber,
+      };
+    }
+    if (!ev.isPlayerKill && ev.victimX != null && ev.victimY != null) {
+      return {
+        x: ev.victimX,
+        y: ev.victimY,
+        type: 'death',
+        side: ev.playerSide || 'CT',
+        roundNumber: ev.roundNumber,
+      };
+    }
+    return null;
+  })
+  .filter(Boolean);

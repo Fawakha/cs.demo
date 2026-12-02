@@ -307,6 +307,7 @@ export default function App() {
                     mapName={analysis.mapName}
                     targetSteamId={analysis.steamId}
                     radarEvents={analysis.radarEvents || []}
+                    heatmapPoints={analysis.heatmapPoints || []}
                     roundReplays={analysis.roundReplays || []}
                     selectedRound={selectedRoundReplay?.roundNumber ?? null}
                     onSelectRound={handleSelectRound}

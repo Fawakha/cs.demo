@@ -1473,10 +1473,19 @@ body {
   cursor: pointer;
 }
 
-.radar-hud-clock {
+.radar-hud-top-right {
   position: absolute;
   top: 12px;
   right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.radar-hud-clock {
   padding: 5px 10px;
   border-radius: 8px;
   background: rgba(8, 8, 10, 0.88);
@@ -1485,7 +1494,6 @@ body {
   font-size: 0.85rem;
   font-weight: 700;
   backdrop-filter: blur(6px);
-  pointer-events: none;
 }
 
 .radar-nade-banner {
@@ -3942,6 +3950,284 @@ body {
   background: var(--accent-red-soft);
 }
 
+/* Economy Filter Bar & 5-column KPI grid */
+.economy-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.economy-filter-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.economy-filter-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.economy-tabs .filter-tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.kpi-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* Round Economy Buy-Type Badges */
+.buy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  border: 1px solid transparent;
+}
+
+.buy-badge.buy-pistol {
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(168, 85, 247, 0.48);
+  color: #d8b4fe;
+}
+
+.buy-badge.buy-eco {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.buy-badge.buy-force {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fcd34d;
+}
+
+.buy-badge.buy-full {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #4ade80;
+}
+
+/* C4 Countdown & Defuse HUD Badges */
+.c4-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: rgba(8, 8, 12, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+  font-size: 0.82rem;
+  font-weight: 800;
+  backdrop-filter: blur(6px);
+}
+
+.c4-hud-badge.urgency-warning {
+  border-color: rgba(255, 42, 68, 0.78);
+  background: rgba(127, 29, 29, 0.86);
+  color: #fecdd3;
+}
+
+.c4-hud-badge.urgency-critical {
+  border-color: #ff2a44;
+  background: rgba(225, 29, 72, 0.92);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 42, 68, 0.75);
+  animation: c4PulseBadge 0.6s ease-in-out infinite alternate;
+}
+
+.c4-hud-badge.is-defused {
+  border-color: rgba(34, 197, 94, 0.75);
+  background: rgba(20, 83, 45, 0.88);
+  color: #86efac;
+}
+
+.c4-hud-badge.is-exploded {
+  border-color: #ff2a44;
+  background: rgba(159, 18, 57, 0.9);
+  color: #ffffff;
+}
+
+@keyframes c4PulseBadge {
+  from {
+    box-shadow: 0 0 8px rgba(255, 42, 68, 0.55);
+  }
+  to {
+    box-shadow: 0 0 22px rgba(255, 42, 68, 0.95);
+  }
+}
+
+.defuse-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(12, 74, 110, 0.9);
+  border: 1px solid #38bdf8;
+  color: #bae6fd;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.4);
+  backdrop-filter: blur(6px);
+}
+
+.defuse-hud-badge.no-time {
+  background: rgba(136, 19, 55, 0.92);
+  border-color: #ff2a44;
+  color: #fecdd3;
+}
+
+.scrubber-pin.pin-c4-plant {
+  background: #ff2a44;
+  border-radius: 2px;
+  width: 9px;
+  height: 9px;
+  top: 1px;
+  transform: translateX(-50%) rotate(45deg);
+  z-index: 4;
+  box-shadow: 0 0 8px rgba(255, 42, 68, 0.85);
+}
+
+.scrubber-pin.pin-c4-defused {
+  background: #38bdf8;
+  border-radius: 2px;
+  width: 9px;
+  height: 9px;
+  top: 1px;
+  transform: translateX(-50%) rotate(45deg);
+  z-index: 4;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+
+.cl-c4-carry {
+  width: 12px;
+  height: 9px;
+  border-radius: 2px;
+  background: #facc15;
+  border: 1px solid #08080a;
+  flex-shrink: 0;
+}
+
+.cl-c4-defuse {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2.5px solid #38bdf8;
+  flex-shrink: 0;
+}
+
+/* Heatmap Controls, Scale & Hotspots Sidebar */
+.heatmap-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.heatmap-scale-bar {
+  width: 96px;
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(253, 224, 71, 0.65), #fb923c, #ff2a44);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.heatmap-sidebar-card {
+  max-height: 780px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hotspot-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hotspot-heading {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.hotspot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.hotspot-item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-red);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.hotspot-item:hover,
+.hotspot-item.active {
+  transform: translateY(-1px);
+  border-color: var(--accent-red);
+  background: var(--bg-hover);
+  box-shadow: 0 0 14px rgba(255, 42, 68, 0.22);
+}
+
+.hotspot-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hotspot-rank {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--accent-red);
+}
+
+.hotspot-count {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.hotspot-rounds {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1100px) {
   .radar-body,
@@ -3978,6 +4264,7 @@ body {
 
 @media (max-width: 1024px) {
   .kpi-grid,
+  .kpi-grid-5,
   .utility-kpi-grid,
   .team-4-grid,
   .skill-bars-row-4,
