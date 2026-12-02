@@ -340,6 +340,7 @@ export default function App() {
             ) : (
               <PersonalMistakesPage
                 personalAnalysis={analysis.personalAnalysis}
+                advancedAnalytics={analysis.advancedAnalytics}
                 onInspectMistake={(r, t) => jumpToRadarMoment(r, t, true)}
               />
             )}

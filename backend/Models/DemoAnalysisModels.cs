@@ -32,6 +32,7 @@ public sealed class DemoAnalysisResponse
     public PersonalAnalysis PersonalAnalysis { get; set; } = new();
     public TeamAnalysis TeamAnalysis { get; set; } = new();
     public MatchVerdict MatchVerdict { get; set; } = new();
+    public AdvancedAnalytics AdvancedAnalytics { get; set; } = new();
 }
 
 public sealed class HeatmapPoint
@@ -374,4 +375,113 @@ public sealed class RoundReplayKill
     public bool IsHeadshot { get; set; }
     public bool IsTrade { get; set; }
     public bool IsFlashAssisted { get; set; }
+}
+
+public sealed class AdvancedAnalytics
+{
+    public MechanicsBreakdown MechanicsBreakdown { get; set; } = new();
+    public GameSenseAnalytics GameSenseAnalytics { get; set; } = new();
+    public EconomyHabits EconomyHabits { get; set; } = new();
+}
+
+public sealed class MechanicsBreakdown
+{
+    public double AvgPreAimDegrees { get; set; }
+    public int PreAimSamples { get; set; }
+    public List<AdvancedWeaponStat> WeaponStats { get; set; } = new();
+    public DuelDistancesBreakdown DuelDistances { get; set; } = new();
+}
+
+public sealed class AdvancedWeaponStat
+{
+    public string WeaponGroup { get; set; } = string.Empty;
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public int Damage { get; set; }
+    public double HsPercent { get; set; }
+    public double CounterStrafePercent { get; set; }
+    public int TapBurstKills { get; set; }
+    public int SprayKills { get; set; }
+}
+
+public sealed class DuelDistancesBreakdown
+{
+    public DuelDistanceBucket Close { get; set; } = new() { Label = "Ближня (< 500u)" };
+    public DuelDistanceBucket Mid { get; set; } = new() { Label = "Середня (500–1200u)" };
+    public DuelDistanceBucket Long { get; set; } = new() { Label = "Дальня (> 1200u)" };
+}
+
+public sealed class DuelDistanceBucket
+{
+    public string Label { get; set; } = string.Empty;
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public double WinRatePercent { get; set; }
+    public double HsPercent { get; set; }
+}
+
+public sealed class GameSenseAnalytics
+{
+    public SideComparisonStats SideComparison { get; set; } = new();
+    public double KastPercent { get; set; }
+    public int KastRounds { get; set; }
+    public int TotalRounds { get; set; }
+    public double TeammateTradeEfficiency { get; set; }
+    public int TeammateTradeAttempts { get; set; }
+    public int TeammateTradesSuccess { get; set; }
+    public PostPlantRetakeStats PostPlantRetake { get; set; } = new();
+}
+
+public sealed class SideComparisonStats
+{
+    public SideStatBlock Ct { get; set; } = new() { Side = "CT" };
+    public SideStatBlock T { get; set; } = new() { Side = "T" };
+    public string Summary { get; set; } = string.Empty;
+}
+
+public sealed class SideStatBlock
+{
+    public string Side { get; set; } = string.Empty;
+    public int RoundsPlayed { get; set; }
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public double Kd { get; set; }
+    public double Adr { get; set; }
+    public double HsPercent { get; set; }
+    public double OpenDuelWinRate { get; set; }
+    public double SurvivalRatePercent { get; set; }
+    public int MistakesCount { get; set; }
+}
+
+public sealed class PostPlantRetakeStats
+{
+    public int PostPlantRoundsAlive { get; set; }
+    public int PostPlantWins { get; set; }
+    public double PostPlantWinRatePercent { get; set; }
+    public int UnnecessaryPostPlantDeaths { get; set; }
+    public int RetakeAttempts { get; set; }
+    public int RetakeWins { get; set; }
+    public double RetakeWinRatePercent { get; set; }
+    public double KitPurchaseRatePercent { get; set; }
+    public int CtFullBuyRounds { get; set; }
+    public int CtFullBuyWithKit { get; set; }
+}
+
+public sealed class EconomyHabits
+{
+    public int SoloForceBuyCount { get; set; }
+    public int NoKitWithExcessMoneyCount { get; set; }
+    public int FailedDoomedRetakeCount { get; set; }
+    public List<EconomyMistakeItem> EconomyMistakes { get; set; } = new();
+}
+
+public sealed class EconomyMistakeItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty;
+    public int RoundNumber { get; set; }
+    public double TimeSeconds { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Severity { get; set; } = "medium";
 }

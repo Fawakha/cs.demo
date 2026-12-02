@@ -1751,3 +1751,153 @@ MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents
     return null;
   })
   .filter(Boolean);
+
+// Realistic additive AdvancedAnalytics mock data for Page 2 sub-tabs
+MOCK_DEMO_ANALYSIS.advancedAnalytics = {
+  mechanicsBreakdown: {
+    avgPreAimDegrees: 7.4,
+    preAimSamples: 29,
+    weaponStats: [
+      {
+        weaponGroup: 'AK-47',
+        kills: 11,
+        deaths: 7,
+        damage: 1190,
+        hsPercent: 63.6,
+        counterStrafePercent: 81.2,
+        tapBurstKills: 7,
+        sprayKills: 4,
+      },
+      {
+        weaponGroup: 'M4A4 / M4A1-S',
+        kills: 6,
+        deaths: 5,
+        damage: 685,
+        hsPercent: 50.0,
+        counterStrafePercent: 84.6,
+        tapBurstKills: 4,
+        sprayKills: 2,
+      },
+      {
+        weaponGroup: 'Стартові пістолети',
+        kills: 3,
+        deaths: 2,
+        damage: 312,
+        hsPercent: 66.7,
+        counterStrafePercent: 76.5,
+        tapBurstKills: 3,
+        sprayKills: 0,
+      },
+      {
+        weaponGroup: 'Desert Eagle',
+        kills: 2,
+        deaths: 1,
+        damage: 204,
+        hsPercent: 50.0,
+        counterStrafePercent: 71.4,
+        tapBurstKills: 2,
+        sprayKills: 0,
+      },
+      {
+        weaponGroup: 'Інше',
+        kills: 2,
+        deaths: 1,
+        damage: 245,
+        hsPercent: 0.0,
+        counterStrafePercent: 68.0,
+        tapBurstKills: 0,
+        sprayKills: 2,
+      },
+    ],
+    duelDistances: {
+      close: { label: 'Ближня (< 500u)', kills: 6, deaths: 5, winRatePercent: 54.5, hsPercent: 33.3 },
+      mid: { label: 'Середня (500–1200u)', kills: 13, deaths: 7, winRatePercent: 65.0, hsPercent: 53.8 },
+      long: { label: 'Дальня (> 1200u)', kills: 5, deaths: 4, winRatePercent: 55.6, hsPercent: 80.0 },
+    },
+  },
+  gameSenseAnalytics: {
+    sideComparison: {
+      ct: {
+        side: 'CT',
+        roundsPlayed: 12,
+        kills: 14,
+        deaths: 8,
+        kd: 1.75,
+        adr: 96.8,
+        hsPercent: 57.1,
+        openDuelWinRate: 66.7,
+        survivalRatePercent: 33.3,
+        mistakesCount: 3,
+      },
+      t: {
+        side: 'T',
+        roundsPlayed: 11,
+        kills: 10,
+        deaths: 8,
+        kd: 1.25,
+        adr: 87.0,
+        hsPercent: 50.0,
+        openDuelWinRate: 50.0,
+        survivalRatePercent: 27.3,
+        mistakesCount: 5,
+      },
+      summary:
+        'Сильніша сторона — CT (K/D 1.75, ADR 96.8 проти T K/D 1.25, ADR 87.0). За T варто підтягнути перші виходи та виживаність (27%).',
+    },
+    kastPercent: 78.3,
+    kastRounds: 18,
+    totalRounds: 23,
+    teammateTradeEfficiency: 66.7,
+    teammateTradeAttempts: 6,
+    teammateTradesSuccess: 4,
+    postPlantRetake: {
+      postPlantRoundsAlive: 5,
+      postPlantWins: 4,
+      postPlantWinRatePercent: 80.0,
+      unnecessaryPostPlantDeaths: 1,
+      retakeAttempts: 4,
+      retakeWins: 2,
+      retakeWinRatePercent: 50.0,
+      kitPurchaseRatePercent: 71.4,
+      ctFullBuyRounds: 7,
+      ctFullBuyWithKit: 5,
+    },
+  },
+  economyHabits: {
+    soloForceBuyCount: 1,
+    noKitWithExcessMoneyCount: 1,
+    failedDoomedRetakeCount: 1,
+    economyMistakes: [
+      {
+        id: 'econ-nokit-r5',
+        type: 'NoKitWithExcessMoney',
+        roundNumber: 5,
+        timeSeconds: 0.0,
+        title: 'Без Defuse Kit із $1,450 на балансі',
+        description:
+          'У збройовому раунді за CT після закупу лишилось $1,450, а в команди було лише 2 кіти — варто було докупити кіт за $400.',
+        severity: 'medium',
+      },
+      {
+        id: 'econ-retake-r10',
+        type: 'FailedDoomedRetake',
+        roundNumber: 10,
+        timeSeconds: 51.2,
+        title: 'Злитий девайс (M4A1-S) у безнадійному 1v4',
+        description:
+          'Після пленту ти пішов у ретейк 1v4 і загинув із M4A1-S без жодного фрагу (залишалось 19.4с до вибуху) — краще було засейвити зброю на наступний раунд.',
+        severity: 'high',
+      },
+      {
+        id: 'econ-soloforce-r17',
+        type: 'SoloForceBuy',
+        roundNumber: 17,
+        timeSeconds: 0.0,
+        title: 'Одиночний форс-бай (~$3,350) на еко команди',
+        description:
+          'Ти витратив/мав спорядження на $3,350, коли 4 тіммейти грали повне еко (< $1,500), і раунд програно — це збиває спільну економіку.',
+        severity: 'high',
+      },
+    ],
+  },
+};
