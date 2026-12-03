@@ -24,18 +24,30 @@ public sealed class DemoParserService
     private const float MinEffectiveEnemyBlindSeconds = 1.5f;
     private const float HalfFlashDurationThresholdSeconds = 1.75f;
     private const float HalfFlashAlphaThreshold = 210f;
+    private const float BackstabFlashTurnWindowSeconds = 1.5f;
+    private const double BackstabFlashTurnMaxDistanceUnits = 1600.0;
     private const ulong MinValidSteamId64 = 76561197960265728UL;
 
     private static readonly HashSet<string> RifleAndSniperWeapons = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ak47", "m4a1", "m4a1_silencer", "aug", "sg556", "famas", "galilar",
+        "ak47", "m4a1", "m4a1_silencer", "m4a1silencer", "aug", "sg556", "famas", "galilar",
         "g3sg1", "scar20", "awp", "ssg08"
     };
 
     private static readonly HashSet<string> PistolWeapons = new(StringComparer.OrdinalIgnoreCase)
     {
-        "deagle", "usp_silencer", "hkp2000", "glock", "p250",
+        "deagle", "usp_silencer", "uspsilencer", "hkp2000", "glock", "p250",
         "fiveseven", "tec9", "cz75a", "elite", "revolver"
+    };
+
+    private static readonly HashSet<string> ExcludedCounterStrafeWeapons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // SMGs
+        "mp9", "mac10", "mp7", "mp5sd", "ump45", "p90", "bizon",
+        // Shotguns
+        "xm1014", "nova", "mag7", "sawedoff",
+        // LMGs
+        "m249", "negev"
     };
 
     private static readonly HashSet<string> CloseRangeEcoWeapons = new(StringComparer.OrdinalIgnoreCase)
@@ -528,15 +540,40 @@ public sealed class DemoParserService
 
         CCSPlayerController? FindTargetController()
         {
-            foreach (var p in demo.PlayersIncludingDisconnected)
+            // Prefer active connected controller strictly matched by SteamID (resilient to reconnects)
+            CCSPlayerController? bestConnected = null;
+            foreach (var p in demo.Players)
             {
-                if (p.SteamID == targetSteamId)
+                if (p.SteamID != targetSteamId) continue;
+                if (p.PlayerPawn is not null && p.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
                 {
                     return p;
                 }
+                bestConnected ??= p;
             }
-            return null;
+            if (bestConnected is not null)
+            {
+                return bestConnected;
+            }
+
+            CCSPlayerController? fallback = null;
+            foreach (var p in demo.PlayersIncludingDisconnected)
+            {
+                if (p.SteamID != targetSteamId) continue;
+                if (p.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    fallback = p;
+                }
+                else
+                {
+                    fallback ??= p;
+                }
+            }
+            return fallback;
         }
+
+        bool IsMatchPaused() =>
+            demo.GameRules.GamePaused || demo.GameRules.TechnicalTimeOut;
 
         void UpdatePlayerIdentity(CCSPlayerController? controller)
         {
@@ -798,12 +835,13 @@ public sealed class DemoParserService
 
         void CaptureReplaySnapshot(RoundAccumulator round, bool force = false)
         {
-            if (round.Finalized)
+            if (round.Finalized || demo.GameRules.WarmupPeriod || IsMatchPaused())
             {
                 return;
             }
 
-            if (demo.GameRules.WarmupPeriod)
+            var tick = demo.CurrentDemoTick.Value;
+            if (!force && tick <= round.LastSnapshotTick)
             {
                 return;
             }
@@ -836,7 +874,13 @@ public sealed class DemoParserService
             }
 
             var timeSec = Math.Round(Math.Max(0.0, now - round.FreezeEndGameTime.Value), 2);
+            if (!force && round.Frames.Count > 0 && Math.Abs(round.Frames[^1].TimeSeconds - timeSec) < 0.04)
+            {
+                return;
+            }
+
             var players = new List<ReplayPlayerState>(10);
+            var seenSteamIds = new HashSet<ulong>();
 
             var bombPlanted = round.BombState.PlantTimeSeconds.HasValue;
             ulong c4CarrierSteamId = 0UL;
@@ -865,6 +909,11 @@ public sealed class DemoParserService
                     continue;
                 }
 
+                if (!seenSteamIds.Add(controller.SteamID))
+                {
+                    continue;
+                }
+
                 var origin = pawn.Origin;
                 var isFlashed = blindUntilBySteamId.TryGetValue(controller.SteamID, out var blindUntil)
                     && now < blindUntil;
@@ -887,8 +936,9 @@ public sealed class DemoParserService
                         ? controller.SteamID.ToString()
                         : controller.PlayerName,
                     Team = FormatSide(controller.CSTeamNum),
-                    X = MathF.Round(origin.X, 0),
-                    Y = MathF.Round(origin.Y, 0),
+                    X = MathF.Round(origin.X, 1),
+                    Y = MathF.Round(origin.Y, 1),
+                    Z = MathF.Round(origin.Z, 0),
                     Yaw = MathF.Round(pawn.EyeAngles.Yaw, 1),
                     Hp = pawn.Health,
                     IsAlive = true,
@@ -905,19 +955,30 @@ public sealed class DemoParserService
                 var c4Pos = activeC4Entity.Origin;
                 if (c4Pos.X != 0f || c4Pos.Y != 0f)
                 {
-                    droppedBombX = MathF.Round(c4Pos.X, 0);
-                    droppedBombY = MathF.Round(c4Pos.Y, 0);
+                    droppedBombX = MathF.Round(c4Pos.X, 1);
+                    droppedBombY = MathF.Round(c4Pos.Y, 1);
                 }
             }
 
-            round.Frames.Add(new ReplayFrame
+            var frame = new ReplayFrame
             {
                 TimeSeconds = timeSec,
                 DroppedBombX = droppedBombX,
                 DroppedBombY = droppedBombY,
                 Players = players,
-            });
+            };
+
+            if (round.Frames.Count > 0 && Math.Abs(round.Frames[^1].TimeSeconds - timeSec) < 0.04)
+            {
+                round.Frames[^1] = frame;
+            }
+            else
+            {
+                round.Frames.Add(frame);
+            }
+
             round.LastSnapshotGameTime = now;
+            round.LastSnapshotTick = tick;
             if (timeSec > round.DurationSeconds)
             {
                 round.DurationSeconds = timeSec;
@@ -1034,6 +1095,22 @@ public sealed class DemoParserService
         {
             if (currentRound is null || currentRound.Finalized)
             {
+                return;
+            }
+
+            // Skip completely empty phantom rounds (e.g., created during technical pause / round restore)
+            if (!currentRound.HasEnded
+                && currentRound.WinnerSide is CSTeamNumber.Unassigned or CSTeamNumber.Spectator
+                && currentRound.Events.Count == 0
+                && currentRound.ReplayKills.Count == 0
+                && currentRound.Damage == 0
+                && !currentRound.BombState.PlantTimeSeconds.HasValue)
+            {
+                currentRound.Finalized = true;
+                currentRound = null;
+                blindUntilBySteamId.Clear();
+                pendingMolotovThrowers.Clear();
+                targetLookHistory.Clear();
                 return;
             }
 
@@ -1305,17 +1382,25 @@ public sealed class DemoParserService
 
             if (currentRound is not null
                 && !currentRound.HasEnded
+                && currentRound.WinnerSide is CSTeamNumber.Unassigned or CSTeamNumber.Spectator
                 && currentRound.Events.Count == 0
                 && currentRound.ReplayKills.Count == 0
                 && currentRound.Damage == 0
-                && completedRounds.Count == 0)
+                && !currentRound.BombState.PlantTimeSeconds.HasValue)
             {
+                // Reuse empty unended round (prevents phantom round drift after RoundAnnounceMatchStart or technical pause restart)
                 currentRound.RoundStartGameTime = demo.CurrentGameTime.Value;
+                currentRound.FreezeEndGameTime = null;
+                currentRound.LastSnapshotGameTime = null;
+                currentRound.LastSnapshotTick = -1;
+                currentRound.Frames.Clear();
+                currentRound.DurationSeconds = 0;
+                currentRound.EconomyCaptured = false;
                 if (lastKnownSide is CSTeamNumber.Terrorist or CSTeamNumber.CounterTerrorist)
                 {
                     currentRound.PlayerSide = lastKnownSide;
                 }
-                if (!demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod)
+                if (!demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod && !IsMatchPaused())
                 {
                     currentRound.FreezeEndGameTime ??= demo.CurrentGameTime.Value;
                     CaptureReplaySnapshot(currentRound, force: true);
@@ -1355,8 +1440,8 @@ public sealed class DemoParserService
             var pos = planted.Origin;
             if (pos.X != 0f || pos.Y != 0f)
             {
-                currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
-                currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+                currentRound.BombState.PlantX = MathF.Round(pos.X, 1);
+                currentRound.BombState.PlantY = MathF.Round(pos.Y, 1);
             }
 
             currentRound.BombState.Site = planted.BombSite == 0 ? "A" : "B";
@@ -1393,8 +1478,8 @@ public sealed class DemoParserService
                 var pos = activePlantedC4.Origin;
                 if (pos.X != 0f || pos.Y != 0f)
                 {
-                    currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
-                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+                    currentRound.BombState.PlantX = MathF.Round(pos.X, 1);
+                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 1);
                 }
                 currentRound.BombState.Site = activePlantedC4.BombSite == 0 ? "A" : "B";
             }
@@ -1404,8 +1489,8 @@ public sealed class DemoParserService
                 var origin = planterPawn.Origin;
                 if (origin.X != 0f || origin.Y != 0f)
                 {
-                    currentRound.BombState.PlantX = MathF.Round(origin.X, 0);
-                    currentRound.BombState.PlantY = MathF.Round(origin.Y, 0);
+                    currentRound.BombState.PlantX = MathF.Round(origin.X, 1);
+                    currentRound.BombState.PlantY = MathF.Round(origin.Y, 1);
                 }
             }
 
@@ -1458,8 +1543,8 @@ public sealed class DemoParserService
                 var fallbackOrigin = activePlantedC4?.Origin ?? defuser?.PlayerPawn?.Origin;
                 if (fallbackOrigin is { } pos && (pos.X != 0f || pos.Y != 0f))
                 {
-                    currentRound.BombState.PlantX = MathF.Round(pos.X, 0);
-                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 0);
+                    currentRound.BombState.PlantX = MathF.Round(pos.X, 1);
+                    currentRound.BombState.PlantY = MathF.Round(pos.Y, 1);
                 }
             }
         };
@@ -1533,7 +1618,7 @@ public sealed class DemoParserService
 
         demo.Source1GameEvents.WeaponFire += e =>
         {
-            if (!IsLivePlay())
+            if (!IsLivePlay() || IsMatchPaused())
             {
                 return;
             }
@@ -1564,6 +1649,18 @@ public sealed class DemoParserService
                 }
             }
 
+            // Clean Counter-Strafe tracking:
+            // Strictly exclude FreezeTime, post-round time (RoundEnd), paused state, SMGs, shotguns & LMGs
+            if (demo.GameRules.FreezePeriod
+                || currentRound is null
+                || currentRound.HasEnded
+                || currentRound.Finalized
+                || !currentRound.FreezeEndGameTime.HasValue
+                || ExcludedCounterStrafeWeapons.Contains(rawWeapon))
+            {
+                return;
+            }
+
             double maxSpeed;
             if (RifleAndSniperWeapons.Contains(rawWeapon))
             {
@@ -1579,7 +1676,7 @@ public sealed class DemoParserService
             }
 
             var pawn = e.PlayerPawn ?? player.PlayerPawn;
-            if (pawn is null)
+            if (pawn is null || !pawn.IsAlive || pawn.Health <= 0)
             {
                 return;
             }
@@ -1640,10 +1737,10 @@ public sealed class DemoParserService
             }
 
             currentRound ??= StartNewRound();
-            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
-            var endSec = Math.Round(seconds + 20.0, 1);
+            var endSec = Math.Round(seconds + 20.0, 2);
 
             var grenade = new RoundGrenadeEvent
             {
@@ -1677,7 +1774,7 @@ public sealed class DemoParserService
 
             if (currentRound.SmokesByEntityId.TryGetValue(e.Entityid, out var smoke))
             {
-                var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+                var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
                 if (seconds > smoke.DetonateTimeSeconds)
                 {
                     smoke.EndTimeSeconds = seconds;
@@ -1694,7 +1791,7 @@ public sealed class DemoParserService
             }
 
             currentRound ??= StartNewRound();
-            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
             var now = demo.CurrentGameTime.Value;
 
             ulong throwerId = 0UL;
@@ -1729,7 +1826,7 @@ public sealed class DemoParserService
                 throwerTeam = pending.Team;
             }
 
-            var endSec = Math.Round(seconds + 7.0, 1);
+            var endSec = Math.Round(seconds + 7.0, 2);
             var grenade = new RoundGrenadeEvent
             {
                 Id = $"r{currentRound.RoundNumber}-g{currentRound.Grenades.Count + 1}",
@@ -1762,7 +1859,7 @@ public sealed class DemoParserService
 
             if (currentRound.InfernosByEntityId.TryGetValue(entityId, out var inferno))
             {
-                var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+                var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
                 if (seconds > inferno.DetonateTimeSeconds)
                 {
                     inferno.EndTimeSeconds = seconds;
@@ -1782,10 +1879,19 @@ public sealed class DemoParserService
             }
 
             currentRound ??= StartNewRound();
-            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
-            var endSec = Math.Round(seconds + 1.5, 1);
+            var endSec = Math.Round(seconds + 1.5, 2);
+
+            // Track enemy flash detonations so turning away from a flash isn't penalized as a BackstabDeath
+            var targetTeam = currentRound.PlayerSide is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist
+                ? currentRound.PlayerSide
+                : lastKnownSide;
+            if (thrower is null || (targetTeam is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist && thrower.CSTeamNum != targetTeam))
+            {
+                currentRound.RecentEnemyFlashes.Add((demo.CurrentGameTime.Value, e.X, e.Y));
+            }
 
             var grenade = new RoundGrenadeEvent
             {
@@ -1819,7 +1925,21 @@ public sealed class DemoParserService
 
             var attacker = e.Attacker;
             var victim = e.Player;
-            if (victim is null || e.BlindDuration < MinBlindDurationSeconds)
+            if (victim is null)
+            {
+                return;
+            }
+
+            // Record even micro-blinds (< 0.75s) from enemy flashes on target player so flash-dodges aren't flagged as backstabs
+            if (victim.SteamID == targetSteamId
+                && currentRound is not null
+                && (attacker is null || attacker.CSTeamNum != victim.CSTeamNum)
+                && e.BlindDuration >= 0.1f)
+            {
+                currentRound.LastTargetEnemyBlindGameTime = demo.CurrentGameTime.Value;
+            }
+
+            if (e.BlindDuration < MinBlindDurationSeconds)
             {
                 return;
             }
@@ -1957,10 +2077,10 @@ public sealed class DemoParserService
             }
 
             currentRound ??= StartNewRound();
-            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
             var thrower = e.Player;
             var throwerId = thrower?.SteamID ?? 0UL;
-            var endSec = Math.Round(seconds + 1.0, 1);
+            var endSec = Math.Round(seconds + 1.0, 2);
 
             var grenade = new RoundGrenadeEvent
             {
@@ -2209,7 +2329,7 @@ public sealed class DemoParserService
                 isOpeningKillEvent = true;
             }
 
-            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1);
+            var seconds = Math.Round(GetSecondsSinceFreezeEnd(currentRound), 2);
             var rawWeapon = string.IsNullOrWhiteSpace(e.Weapon) ? "unknown" : e.Weapon;
             var displayWeapon = NormalizeWeaponName(rawWeapon);
 
@@ -2664,6 +2784,7 @@ public sealed class DemoParserService
                     // Count unused utility left in inventory on death
                     var unusedCount = 0;
                     var unusedValue = 0;
+                    var hasCoreUtility = false;
                     var unusedNames = new List<string>();
                     foreach (var carried in victimPawn.Weapons)
                     {
@@ -2672,7 +2793,12 @@ public sealed class DemoParserService
                         {
                             unusedCount++;
                             unusedValue += price;
-                            unusedNames.Add(NormalizeActiveWeapon(carried));
+                            var carriedLabel = NormalizeActiveWeapon(carried);
+                            unusedNames.Add(carriedLabel);
+                            if (price >= 200) // Flash ($200), Smoke/HE ($300), Molotov ($400), Incendiary ($500)
+                            {
+                                hasCoreUtility = true;
+                            }
                         }
                     }
 
@@ -2680,17 +2806,35 @@ public sealed class DemoParserService
                     {
                         diedWithUnusedUtilityCount += unusedCount;
                         unusedUtilityTotalValue += unusedValue;
-                        if (unusedCount >= 2 || unusedValue >= 500)
+
+                        // Fair timing filter:
+                        // - Early deaths (< 18s): don't punish carrying 1-2 nades; only low-priority note if stacked ($900+ & 3+ nades)
+                        // - Late deaths (>= 30s): highlight unused flashes/smokes/mollies/HE or $600+ utility loss
+                        // - Mid deaths (18-30s): only flag when carrying $600+
+                        var isEarlyUtilityDeath = seconds < 18.0;
+                        var isLateUtilityDeath = seconds >= 30.0;
+                        var shouldFlagUnusedUtility =
+                            (isLateUtilityDeath && (hasCoreUtility || unusedValue >= 600))
+                            || (!isEarlyUtilityDeath && !isLateUtilityDeath && unusedValue >= 600)
+                            || (isEarlyUtilityDeath && unusedCount >= 3 && unusedValue >= 900);
+
+                        if (shouldFlagUnusedUtility)
                         {
+                            var utilSeverity = isLateUtilityDeath && (unusedValue >= 600 || unusedCount >= 3)
+                                ? "high"
+                                : "medium";
+                            var utilTitle = isLateUtilityDeath
+                                ? $"Пізня смерть ({seconds:F0}с) із невикористаним utility (${unusedValue})"
+                                : $"Смерть із {unusedCount} невикористаними гранатами (${unusedValue})";
                             personalMistakes.Add(new AnalysisIncident
                             {
                                 Id = $"unused-util-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
                                 Category = "UnusedUtility",
-                                Severity = unusedCount >= 3 ? "high" : "medium",
+                                Severity = utilSeverity,
                                 RoundNumber = currentRound.RoundNumber,
                                 TimeSeconds = seconds,
-                                Title = $"Смерть із {unusedCount} невикористаними гранатами (${unusedValue})",
-                                Description = $"В інвентарі залишились: {string.Join(", ", unusedNames)}.",
+                                Title = utilTitle,
+                                Description = $"На {seconds:F1}с раунду в інвентарі залишились: {string.Join(", ", unusedNames)}.",
                             });
                         }
                     }
@@ -2747,6 +2891,7 @@ public sealed class DemoParserService
                     }
 
                     // 1. Backstab / Flank death (> 100° between victim Yaw and vector to attacker)
+                    // Exclude deaths where the player simply turned away from a recent enemy flashbang (last 1.5s) or was under BlindEvent
                     if (victimPawn is not null && victimOrigin is not null && attackerOrigin is not null)
                     {
                         var dxAtt = (double)attackerOrigin.Value.X - victimOrigin.Value.X;
@@ -2759,20 +2904,49 @@ public sealed class DemoParserService
                             var absAngle = Math.Abs(deltaAngle);
                             if (absAngle > BackstabAngleThresholdDegrees)
                             {
-                                backstabDeathsCount++;
-                                var roundedDeg = (int)Math.Round(absAngle);
-                                deepMistakeIncidents.Add(new DeepMistakeIncident
+                                var nowGt = demo.CurrentGameTime.Value;
+                                var wasBlindedByFlash =
+                                    (currentRound.LastTargetEnemyBlindGameTime.HasValue
+                                        && (nowGt - currentRound.LastTargetEnemyBlindGameTime.Value) <= BackstabFlashTurnWindowSeconds)
+                                    || (blindUntilBySteamId.TryGetValue(targetSteamId, out var targetBlindUntil)
+                                        && nowGt <= targetBlindUntil + 0.5f);
+
+                                var enemyFlashNearPlayer = false;
+                                if (!wasBlindedByFlash)
                                 {
-                                    Id = $"backstab-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
-                                    RoundNumber = currentRound.RoundNumber,
-                                    TimeSeconds = seconds,
-                                    Category = "BackstabDeath",
-                                    Severity = absAngle >= 135.0 ? "high" : "medium",
-                                    Title = $"Смерть у спину / збоку ({roundedDeg}°)",
-                                    Details = $"Смерть у спину, кут {roundedDeg}° — ворог {killerName ?? "опонент"} ({displayWeapon}) зайшов із флангу або ти відвернувся у невдалий таймінг.",
-                                    X = vx,
-                                    Y = vy,
-                                });
+                                    foreach (var (flashGt, fx, fy) in currentRound.RecentEnemyFlashes)
+                                    {
+                                        if (nowGt < flashGt || (nowGt - flashGt) > BackstabFlashTurnWindowSeconds)
+                                        {
+                                            continue;
+                                        }
+                                        var fdx = (double)fx - victimOrigin.Value.X;
+                                        var fdy = (double)fy - victimOrigin.Value.Y;
+                                        if (fdx * fdx + fdy * fdy <= BackstabFlashTurnMaxDistanceUnits * BackstabFlashTurnMaxDistanceUnits)
+                                        {
+                                            enemyFlashNearPlayer = true;
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                if (!wasBlindedByFlash && !enemyFlashNearPlayer)
+                                {
+                                    backstabDeathsCount++;
+                                    var roundedDeg = (int)Math.Round(absAngle);
+                                    deepMistakeIncidents.Add(new DeepMistakeIncident
+                                    {
+                                        Id = $"backstab-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
+                                        RoundNumber = currentRound.RoundNumber,
+                                        TimeSeconds = seconds,
+                                        Category = "BackstabDeath",
+                                        Severity = absAngle >= 135.0 ? "high" : "medium",
+                                        Title = $"Смерть у спину / збоку ({roundedDeg}°)",
+                                        Details = $"Смерть у спину, кут {roundedDeg}° — ворог {killerName ?? "опонент"} ({displayWeapon}) зайшов із флангу або ти відвернувся у невдалий таймінг.",
+                                        X = vx,
+                                        Y = vy,
+                                    });
+                                }
                             }
                         }
                     }
@@ -3010,7 +3184,7 @@ public sealed class DemoParserService
             await reader.StartReadingAsync(cancellationToken);
             while (await reader.MoveNextAsync(cancellationToken))
             {
-                if (IsLivePlay())
+                if (IsLivePlay() && !IsMatchPaused())
                 {
                     if (currentRound is null && !demo.GameRules.WarmupPeriod && !demo.GameRules.FreezePeriod)
                     {
@@ -3134,7 +3308,7 @@ public sealed class DemoParserService
             roundReplays.Add(new RoundReplayData
             {
                 RoundNumber = r.RoundNumber,
-                DurationSeconds = Math.Round(Math.Max(duration, 10.0), 1),
+                DurationSeconds = Math.Round(Math.Max(duration, 10.0), 2),
                 PlayerSide = playerSideStr,
                 Result = result,
                 WinnerSide = winnerSideStr,
@@ -3150,28 +3324,45 @@ public sealed class DemoParserService
             });
         }
 
+        // Compute final score reliably across MR12 halves, MR3 overtimes, side swaps, pauses, and reconnects:
+        // Per-round Win/Loss is anchored strictly to target SteamID's side vs RoundEnd winner for every round.
+        var winsFromRounds = roundBreakdowns.Count(r => r.Result == "Win");
+        var lossesFromRounds = roundBreakdowns.Count(r => r.Result == "Loss");
+        var allRoundsResolved = roundBreakdowns.Count > 0 && (winsFromRounds + lossesFromRounds) == roundBreakdowns.Count;
+
+        var finalSide = completedRounds.Count > 0 && completedRounds[^1].PlayerSide is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist
+            ? completedRounds[^1].PlayerSide
+            : lastKnownSide;
+
+        var engineTeamScore = 0;
+        var engineOppScore = 0;
+        if (finalSide == CSTeamNumber.CounterTerrorist)
+        {
+            engineTeamScore = demo.TeamCounterTerrorist.Score;
+            engineOppScore = demo.TeamTerrorist.Score;
+        }
+        else if (finalSide == CSTeamNumber.Terrorist)
+        {
+            engineTeamScore = demo.TeamTerrorist.Score;
+            engineOppScore = demo.TeamCounterTerrorist.Score;
+        }
+
         int teamScore;
         int opponentScore;
-        if (lastKnownSide == CSTeamNumber.CounterTerrorist)
+        if (allRoundsResolved)
         {
-            teamScore = demo.TeamCounterTerrorist.Score;
-            opponentScore = demo.TeamTerrorist.Score;
+            teamScore = winsFromRounds;
+            opponentScore = lossesFromRounds;
         }
-        else if (lastKnownSide == CSTeamNumber.Terrorist)
+        else if (engineTeamScore > 0 || engineOppScore > 0)
         {
-            teamScore = demo.TeamTerrorist.Score;
-            opponentScore = demo.TeamCounterTerrorist.Score;
+            teamScore = engineTeamScore;
+            opponentScore = engineOppScore;
         }
         else
         {
-            teamScore = roundBreakdowns.Count(r => r.Result == "Win");
-            opponentScore = roundBreakdowns.Count(r => r.Result == "Loss");
-        }
-
-        if (teamScore == 0 && opponentScore == 0 && roundBreakdowns.Count > 0)
-        {
-            teamScore = roundBreakdowns.Count(r => r.Result == "Win");
-            opponentScore = roundBreakdowns.Count(r => r.Result == "Loss");
+            teamScore = winsFromRounds;
+            opponentScore = lossesFromRounds;
         }
 
         var topWeapons = weaponAccumulator.Values
@@ -3677,6 +3868,7 @@ public sealed class DemoParserService
         public float RoundStartGameTime { get; set; }
         public float? FreezeEndGameTime { get; set; }
         public float? LastSnapshotGameTime { get; set; }
+        public int LastSnapshotTick { get; set; } = -1;
         public double DurationSeconds { get; set; }
         public bool HasEnded { get; set; }
         public bool Finalized { get; set; }
@@ -3706,6 +3898,8 @@ public sealed class DemoParserService
         public List<RoundGrenadeEvent> Grenades { get; } = new();
         public List<RoundReplayKill> ReplayKills { get; } = new();
         public List<RoundBlindEvent> BlindEvents { get; } = new();
+        public List<(float GameTime, float X, float Y)> RecentEnemyFlashes { get; } = new();
+        public float? LastTargetEnemyBlindGameTime { get; set; }
         public List<(double TimeSeconds, ulong VictimSteamId, CSTeamNumber VictimTeam, ulong AttackerSteamId)> RecentDeaths { get; } = new();
         public Dictionary<int, RoundGrenadeEvent> SmokesByEntityId { get; } = new();
         public Dictionary<int, RoundGrenadeEvent> InfernosByEntityId { get; } = new();

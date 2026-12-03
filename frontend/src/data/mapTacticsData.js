@@ -114,7 +114,7 @@ export const MAP_TACTICS_DATA = {
         id: 'mirage-smoke-ct',
         name: 'CT Smoke',
         x: 432,
-        y: 772,
+        y: 788,
         triggerRadius: 68,
         warning:
           'Нюанс смоку CT: дим відрізає прохід, але опорник може запікати з Ticket/буста або піджатися впритул під край смоку.',
@@ -317,7 +317,7 @@ export const MAP_TACTICS_DATA = {
       {
         id: 'inferno-awp-arch',
         name: 'Arch / Top Mid AWP',
-        x: 775,
+        x: 783,
         y: 505,
         zoneX: 715,
         zoneY: 545,
@@ -341,8 +341,8 @@ export const MAP_TACTICS_DATA = {
         name: 'Moto / Library AWP',
         x: 885,
         y: 545,
-        zoneX: 810,
-        zoneY: 620,
+        zoneX: 822,
+        zoneY: 640,
         radius: 100,
         warning:
           'Відкрита лінія з Moto / Library: снайпер тримає вихід із Long/Short — бажано відрізати Moto смоком.',
@@ -389,7 +389,7 @@ export const MAP_TACTICS_DATA = {
         id: 'inferno-rat-boiler',
         name: 'Boiler',
         x: 695,
-        y: 615,
+        y: 621,
         radius: 65,
         warning:
           'Ризик карману: Boiler не перевірений — ворог може піджати з кишені та розстріляти спину виходу на Short.',
@@ -521,7 +521,7 @@ export const MAP_TACTICS_DATA = {
         id: 'ancient-rat-bpillar',
         name: 'B Pillar / Back Site',
         x: 750,
-        y: 412,
+        y: 404,
         radius: 72,
         warning:
           'Ризик карману: позиція за Pillar на B не вибита гранатами — опорник зможе тягнути час навколо колони.',
@@ -575,7 +575,7 @@ export const MAP_TACTICS_DATA = {
         x: 565,
         y: 365,
         zoneX: 550,
-        zoneY: 505,
+        zoneY: 495,
         radius: 130,
         warning:
           'Відкритий приціл AWP із Mid: прохід по центру без смоку або флешки легко знімає снайпер із Double Doors.',
@@ -628,7 +628,7 @@ export const MAP_TACTICS_DATA = {
         id: 'anubis-rat-pillar',
         name: 'Pillar (B Site)',
         x: 332,
-        y: 498,
+        y: 492,
         radius: 68,
         warning:
           'Ризик карману: за Pillar на B може сидіти захисник — вибийте позицію Molotov або HE перед заходом на плент.',
@@ -683,7 +683,7 @@ export const MAP_TACTICS_DATA = {
       {
         id: 'anubis-smoke-temple',
         name: 'B Palace / Temple Smoke',
-        x: 340,
+        x: 328,
         y: 375,
         triggerRadius: 64,
         warning:
@@ -911,7 +911,7 @@ export const MAP_TACTICS_DATA = {
       {
         id: 'vertigo-smoke-elevator',
         name: 'Elevator / Heaven Smoke',
-        x: 665,
+        x: 681,
         y: 445,
         triggerRadius: 64,
         warning:

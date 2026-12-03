@@ -309,6 +309,7 @@ public sealed class ReplayPlayerState
     public string Team { get; set; } = "Unknown";
     public float X { get; set; }
     public float Y { get; set; }
+    public float Z { get; set; }
     public float Yaw { get; set; }
     public int Hp { get; set; }
     public bool IsAlive { get; set; }

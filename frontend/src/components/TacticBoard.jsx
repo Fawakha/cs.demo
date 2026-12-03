@@ -15,6 +15,12 @@ const MAPS = Object.entries(MAP_RADAR_CONFIG).map(([key, cfg]) => ({
 const ROLE_PRESETS = ['Entry', 'Support', 'Lurk', 'AWP', 'IGL', 'Anchor'];
 
 const TOOLS = [
+  {
+    key: 'move',
+    label: 'Переміщення',
+    icon: '✥',
+    hint: 'Схопіть і перетягніть будь-якого гравця, точку маршруту або точку кидка/приземлення гранати — оцінка оновиться миттєво',
+  },
   { key: 'player', label: 'Гравець (1–5)', icon: '●', hint: 'Клік на карті — поставити гравця' },
   {
     key: 'arrow',
@@ -519,6 +525,89 @@ function drawNuanceHighlight(ctx, nuance, pulse) {
   ctx.restore();
 }
 
+function drawMoveHandles(ctx, elements, activeTarget) {
+  ctx.save();
+
+  // Subtle grab rings on arrow points & grenade throw/landing points so draggable anchors are unmistakable
+  for (const el of elements) {
+    if (el.kind === 'arrow' || el.type === 'arrow') {
+      const pts = el.points || [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const isHot =
+          activeTarget?.kind === 'arrow-point' &&
+          activeTarget.elementId === el.id &&
+          activeTarget.pointIndex === i;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isHot ? 10 : 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = isHot ? 'rgba(255, 42, 68, 0.9)' : 'rgba(248, 250, 252, 0.85)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#08090D';
+        ctx.stroke();
+      }
+    } else if (el.kind === 'grenade') {
+      const anchors = [
+        { end: 'start', x: el.x1, y: el.y1 },
+        { end: 'end', x: el.x2, y: el.y2 },
+      ];
+      for (const a of anchors) {
+        const isHot =
+          activeTarget?.kind === 'grenade-point' &&
+          activeTarget.elementId === el.id &&
+          activeTarget.end === a.end;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, isHot ? 10.5 : 7, 0, Math.PI * 2);
+        ctx.fillStyle = isHot ? 'rgba(255, 42, 68, 0.92)' : 'rgba(56, 189, 248, 0.88)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#08090D';
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Highlight active hovered / dragged target with glowing halo & compact label
+  if (activeTarget) {
+    const { x, y, kind, label } = activeTarget;
+    const ringR = kind === 'player' ? 23 : 14;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([5, 4]);
+    ctx.shadowColor = 'rgba(255, 42, 68, 0.85)';
+    ctx.shadowBlur = 10;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+
+    if (label) {
+      ctx.font = '700 12.5px "Inter", sans-serif';
+      const padX = 9;
+      const pillW = Math.ceil(ctx.measureText(label).width) + padX * 2;
+      const pillH = 22;
+      const pillX = Math.max(8, Math.min(CANVAS_SIZE - pillW - 8, x - pillW / 2));
+      const pillY = y - ringR - 28 > 8 ? y - ringR - 28 : y + ringR + 8;
+
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+      ctx.fillStyle = 'rgba(8, 9, 13, 0.92)';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#FF2A44';
+      ctx.stroke();
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+    }
+  }
+
+  ctx.restore();
+}
+
 function loadSavedStrats() {
   try {
     const raw = localStorage.getItem(STRATS_STORAGE_KEY);
@@ -535,7 +624,9 @@ function loadSavedStrats() {
 
 export default function TacticBoard() {
   const canvasRef = useRef(null);
+  const canvasWrapRef = useRef(null);
   const handleUndoRef = useRef(() => {});
+  const dragMoveRef = useRef(null);
 
   const [mapKey, setMapKey] = useState('de_mirage');
   const [side, setSide] = useState('T');
@@ -546,21 +637,61 @@ export default function TacticBoard() {
   const [undoStack, setUndoStack] = useState([]);
   const [draftElement, setDraftElement] = useState(null);
   const [snapTarget, setSnapTarget] = useState(null);
+  const [hoverMoveTarget, setHoverMoveTarget] = useState(null);
+  const [isDraggingMove, setIsDraggingMove] = useState(false);
   const [radarImg, setRadarImg] = useState(null);
   const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
   const [saveNotice, setSaveNotice] = useState('');
   const [hoveredNuance, setHoveredNuance] = useState(null);
+  const [canvasMetrics, setCanvasMetrics] = useState(() => ({
+    cssSize: 780,
+    dpr: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1,
+  }));
 
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || MAP_RADAR_CONFIG.de_mirage;
 
   useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const updateMetrics = () => {
+      const rect = el.getBoundingClientRect();
+      const nextCss = Math.max(240, Math.round(rect.width || 780));
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
+      setCanvasMetrics((prev) =>
+        prev.cssSize === nextCss && prev.dpr === nextDpr
+          ? prev
+          : { cssSize: nextCss, dpr: nextDpr }
+      );
+    };
+    updateMetrics();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateMetrics);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateMetrics);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateMetrics);
+    };
+  }, []);
+
+  useEffect(() => {
     setHoveredNuance(null);
     setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
   }, [mapKey]);
 
   useEffect(() => {
     if (activeTool !== 'arrow') {
       setSnapTarget(null);
+    }
+    if (activeTool !== 'move') {
+      setHoverMoveTarget(null);
+      dragMoveRef.current = null;
+      setIsDraggingMove(false);
     }
   }, [activeTool]);
 
@@ -582,10 +713,18 @@ export default function TacticBoard() {
   const handleUndo = () => {
     setDraftElement(null);
     setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
 
     if (undoStack.length > 0) {
       const lastOp = undoStack[undoStack.length - 1];
       setUndoStack((prev) => prev.slice(0, -1));
+
+      if (lastOp.kind === 'move-snapshot') {
+        setElements(lastOp.prevElements);
+        return;
+      }
 
       if (lastOp.kind === 'extend-arrow') {
         setElements((prev) =>
@@ -646,6 +785,93 @@ export default function TacticBoard() {
     }
   }, [evaluation.mapNuances, hoveredNuance]);
 
+  const findDraggableTarget = (pt, currentElements = elements) => {
+    // 1. Players (highest visual layer)
+    let bestPlayer = null;
+    let bestPlayerDist = 25;
+    for (let i = currentElements.length - 1; i >= 0; i--) {
+      const el = currentElements[i];
+      if (el.kind !== 'player') continue;
+      const d = Math.hypot(pt.x - el.x, pt.y - el.y);
+      if (d <= bestPlayerDist) {
+        bestPlayerDist = d;
+        bestPlayer = {
+          kind: 'player',
+          elementId: el.id,
+          x: el.x,
+          y: el.y,
+          label: `Гравець #${el.number}${el.role ? ` (${el.role})` : ''}`,
+        };
+      }
+    }
+    if (bestPlayer) return bestPlayer;
+
+    // 2. Polyline movement arrow points (endpoint, waypoints, start)
+    let bestArrowPt = null;
+    let bestArrowDist = 21;
+    for (let i = currentElements.length - 1; i >= 0; i--) {
+      const el = currentElements[i];
+      if (el.kind !== 'arrow' && el.type !== 'arrow') continue;
+      const pts = el.points || [];
+      for (let pi = pts.length - 1; pi >= 0; pi--) {
+        const d = Math.hypot(pt.x - pts[pi].x, pt.y - pts[pi].y);
+        if (d <= bestArrowDist) {
+          bestArrowDist = d;
+          bestArrowPt = {
+            kind: 'arrow-point',
+            elementId: el.id,
+            pointIndex: pi,
+            x: pts[pi].x,
+            y: pts[pi].y,
+            label:
+              pi === pts.length - 1
+                ? 'Кінець маршруту'
+                : pi === 0
+                  ? 'Початок маршруту'
+                  : `Вузол #${pi}`,
+          };
+        }
+      }
+    }
+    if (bestArrowPt) return bestArrowPt;
+
+    // 3. Grenade throw origin & landing zone
+    let bestNade = null;
+    let bestNadeDist = 28;
+    for (let i = currentElements.length - 1; i >= 0; i--) {
+      const el = currentElements[i];
+      if (el.kind !== 'grenade') continue;
+      const nadeLabel = NADE_STYLES[el.nadeType]?.label || 'GRENADE';
+
+      const dStart = Math.hypot(pt.x - el.x1, pt.y - el.y1);
+      if (dStart <= 20 && dStart < bestNadeDist) {
+        bestNadeDist = dStart;
+        bestNade = {
+          kind: 'grenade-point',
+          elementId: el.id,
+          end: 'start',
+          x: el.x1,
+          y: el.y1,
+          label: `${nadeLabel} · точка кидка`,
+        };
+      }
+
+      const dEnd = Math.hypot(pt.x - el.x2, pt.y - el.y2);
+      if (dEnd <= 28 && dEnd < bestNadeDist) {
+        bestNadeDist = dEnd;
+        bestNade = {
+          kind: 'grenade-point',
+          elementId: el.id,
+          end: 'end',
+          x: el.x2,
+          y: el.y2,
+          label: `${nadeLabel} · приземлення`,
+        };
+      }
+    }
+    return bestNade;
+  };
+
   const findArrowSnapTarget = (pt, currentElements = elements) => {
     // 1. Highest priority: endpoint of any existing movement arrow (within ~22px on screen / 26px canvas)
     let bestArrowSnap = null;
@@ -695,20 +921,28 @@ export default function TacticBoard() {
     return bestPlayerSnap;
   };
 
-  // Render canvas (animates smoothly only while hovering a map risk nuance)
+  // Render canvas (HiDPI sharp + animates smoothly only while hovering a map risk nuance)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const backingSize = Math.max(CANVAS_SIZE, Math.round(canvasMetrics.cssSize * canvasMetrics.dpr));
+    if (canvas.width !== backingSize || canvas.height !== backingSize) {
+      canvas.width = backingSize;
+      canvas.height = backingSize;
+    }
+    const logicalScale = backingSize / CANVAS_SIZE;
+
     let animId = null;
 
     const drawFrame = (timestamp = 0) => {
+      ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
       ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
       if (radarImg) {
         ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
-        ctx.fillStyle = 'rgba(8, 8, 10, 0.2)';
+        ctx.fillStyle = 'rgba(8, 9, 13, 0.2)';
         ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
       } else {
         ctx.fillStyle = '#09090C';
@@ -771,12 +1005,17 @@ export default function TacticBoard() {
         drawPlayerMarker(ctx, el);
       }
 
-      // 5. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
+      // 5. Drag-to-Move handles & active hover/drag highlight
+      if (activeTool === 'move') {
+        drawMoveHandles(ctx, elements, hoverMoveTarget);
+      }
+
+      // 6. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
       if (activeTool === 'arrow' && !draftElement && snapTarget) {
         drawSnapIndicator(ctx, snapTarget);
       }
 
-      // 6. Pulsing tactical nuance highlight on top
+      // 7. Pulsing tactical nuance highlight on top
       if (hoveredNuance) {
         const pulse = (Math.sin(timestamp / 220) + 1) / 2;
         drawNuanceHighlight(ctx, hoveredNuance, pulse);
@@ -788,7 +1027,17 @@ export default function TacticBoard() {
     return () => {
       if (animId !== null) cancelAnimationFrame(animId);
     };
-  }, [elements, draftElement, radarImg, mapConfig.scale, hoveredNuance, snapTarget, activeTool]);
+  }, [
+    elements,
+    draftElement,
+    radarImg,
+    mapConfig.scale,
+    hoveredNuance,
+    snapTarget,
+    hoverMoveTarget,
+    activeTool,
+    canvasMetrics,
+  ]);
 
   const getCanvasPoint = (e) => {
     const canvas = canvasRef.current;
@@ -797,14 +1046,34 @@ export default function TacticBoard() {
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const clientY = e.touches ? e.touches[0].clientY : e.clientY;
     return {
-      x: Math.round(((clientX - rect.left) / rect.width) * CANVAS_SIZE),
-      y: Math.round(((clientY - rect.top) / rect.height) * CANVAS_SIZE),
+      x: Math.max(0, Math.min(CANVAS_SIZE, Math.round(((clientX - rect.left) / rect.width) * CANVAS_SIZE))),
+      y: Math.max(0, Math.min(CANVAS_SIZE, Math.round(((clientY - rect.top) / rect.height) * CANVAS_SIZE))),
     };
   };
 
   const handlePointerDown = (e) => {
     const pt = getCanvasPoint(e);
     if (!pt) return;
+
+    if (activeTool === 'move') {
+      const target = findDraggableTarget(pt);
+      if (!target) return;
+      // Save deep-enough snapshot before drag so Undo reverts cleanly in one step
+      const prevSnapshot = elements.map((el) =>
+        Array.isArray(el.points)
+          ? { ...el, points: el.points.map((p) => ({ ...p })) }
+          : { ...el }
+      );
+      dragMoveRef.current = {
+        target,
+        startPt: pt,
+        moved: false,
+        prevSnapshot,
+      };
+      setHoverMoveTarget(target);
+      setIsDraggingMove(true);
+      return;
+    }
 
     if (activeTool === 'player') {
       const sameSidePlayers = elements.filter((el) => el.kind === 'player' && el.side === side);
@@ -902,7 +1171,87 @@ export default function TacticBoard() {
     const pt = getCanvasPoint(e);
     if (!pt) return;
 
+    // Active Drag-to-Move update
+    if (activeTool === 'move' && dragMoveRef.current) {
+      const drag = dragMoveRef.current;
+      const { target } = drag;
+      if (Math.hypot(pt.x - drag.startPt.x, pt.y - drag.startPt.y) >= 2) {
+        drag.moved = true;
+      }
+
+      setElements((prev) =>
+        prev.map((el) => {
+          // Moving a player ALSO drags the starting point (points[0]) of any route magnetically bound via playerId
+          if (target.kind === 'player') {
+            if (el.id === target.elementId) {
+              return { ...el, x: pt.x, y: pt.y };
+            }
+            if ((el.kind === 'arrow' || el.type === 'arrow') && el.playerId === target.elementId && Array.isArray(el.points) && el.points.length >= 2) {
+              const nextPts = el.points.map((p, idx) => (idx === 0 ? { x: pt.x, y: pt.y } : p));
+              return { ...el, points: nextPts };
+            }
+            return el;
+          }
+
+          if (target.kind === 'arrow-point' && el.id === target.elementId && Array.isArray(el.points)) {
+            const nextPts = el.points.map((p, idx) =>
+              idx === target.pointIndex ? { x: pt.x, y: pt.y } : p
+            );
+            // If dragging the origin point (idx 0) away from its bound player, unlink; if dropped on a player, relink
+            if (target.pointIndex === 0) {
+              const nearPlayer = prev.find(
+                (cand) => cand.kind === 'player' && Math.hypot(cand.x - pt.x, cand.y - pt.y) <= SNAP_RADIUS_PX
+              );
+              if (nearPlayer) {
+                nextPts[0] = { x: nearPlayer.x, y: nearPlayer.y };
+                return {
+                  ...el,
+                  playerId: nearPlayer.id,
+                  playerNumber: nearPlayer.number,
+                  side: nearPlayer.side,
+                  color: getSideColor(nearPlayer.side),
+                  points: nextPts,
+                };
+              }
+              return { ...el, playerId: null, playerNumber: null, points: nextPts };
+            }
+            return { ...el, points: nextPts };
+          }
+
+          if (target.kind === 'grenade-point' && el.id === target.elementId) {
+            return target.end === 'start'
+              ? { ...el, x1: pt.x, y1: pt.y }
+              : { ...el, x2: pt.x, y2: pt.y };
+          }
+
+          return el;
+        })
+      );
+
+      setHoverMoveTarget((prev) => (prev ? { ...prev, x: pt.x, y: pt.y } : prev));
+      return;
+    }
+
     if (!draftElement) {
+      if (activeTool === 'move') {
+        const nextHover = findDraggableTarget(pt);
+        setHoverMoveTarget((prev) => {
+          if (!prev && !nextHover) return prev;
+          if (
+            prev &&
+            nextHover &&
+            prev.kind === nextHover.kind &&
+            prev.elementId === nextHover.elementId &&
+            prev.pointIndex === nextHover.pointIndex &&
+            prev.end === nextHover.end
+          ) {
+            return prev;
+          }
+          return nextHover;
+        });
+        return;
+      }
+
       if (activeTool === 'arrow') {
         const nextSnap = findArrowSnapTarget(pt);
         setSnapTarget((prev) => {
@@ -951,6 +1300,19 @@ export default function TacticBoard() {
   };
 
   const handlePointerUp = () => {
+    if (dragMoveRef.current) {
+      const drag = dragMoveRef.current;
+      dragMoveRef.current = null;
+      setIsDraggingMove(false);
+      if (drag.moved) {
+        setUndoStack((prev) => [
+          ...prev,
+          { kind: 'move-snapshot', prevElements: drag.prevSnapshot },
+        ]);
+      }
+      return;
+    }
+
     if (!draftElement) return;
     const finalized = draftElement;
     setDraftElement(null);
@@ -1018,6 +1380,9 @@ export default function TacticBoard() {
 
   const handlePointerLeave = () => {
     setSnapTarget(null);
+    if (!dragMoveRef.current) {
+      setHoverMoveTarget(null);
+    }
     handlePointerUp();
   };
 
@@ -1026,6 +1391,9 @@ export default function TacticBoard() {
     setUndoStack([]);
     setDraftElement(null);
     setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
   };
 
   const handleSaveStrat = () => {
@@ -1055,6 +1423,9 @@ export default function TacticBoard() {
     setUndoStack([]);
     setDraftElement(null);
     setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
     setStratName(strat.name);
   };
 
@@ -1198,13 +1569,22 @@ export default function TacticBoard() {
         {/* Main 2-column Board: Canvas Left + Real-Time Evaluator Right */}
         <div className="tactic-grid">
           <div className="tactic-canvas-col">
-            <div className="tactic-canvas-wrap">
+            <div className="tactic-canvas-wrap" ref={canvasWrapRef}>
               <canvas
                 ref={canvasRef}
-                width={CANVAS_SIZE}
-                height={CANVAS_SIZE}
                 className="tactic-canvas"
-                style={snapTarget ? { cursor: 'pointer' } : undefined}
+                style={{
+                  cursor:
+                    activeTool === 'move'
+                      ? isDraggingMove
+                        ? 'grabbing'
+                        : hoverMoveTarget
+                          ? 'grab'
+                          : 'default'
+                      : snapTarget
+                        ? 'pointer'
+                        : 'crosshair',
+                }}
                 onMouseDown={handlePointerDown}
                 onMouseMove={handlePointerMove}
                 onMouseUp={handlePointerUp}
