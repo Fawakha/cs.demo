@@ -138,9 +138,11 @@ export default function YouVsTeamPanel({
                 >
                   <div className="incident-top">
                     <span className="incident-round mono">
-                      Раунд {inc.roundNumber} ({formatClock(inc.timeSeconds)})
+                      Раунд {inc.roundNumber} · {formatClock(inc.timeSeconds)}
                     </span>
-                    <span className="incident-jump mono">▶ 2D (-3с)</span>
+                    <span className="incident-jump display-font tabular">
+                      ▶ R{inc.roundNumber} · {formatClock(inc.timeSeconds)}
+                    </span>
                   </div>
                   <strong className="incident-title">{inc.title}</strong>
                   <span className="incident-desc">{inc.description}</span>

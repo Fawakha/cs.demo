@@ -15,7 +15,7 @@ const HOVER_HIT_RADIUS_PX = 20;
 const HEATMAP_GRID_SIZE = 256;
 const HEATMAP_HOVER_RADIUS_PX = 44;
 const C4_TIMER_SECONDS = 40.0;
-const PLAYBACK_SPEEDS = [1, 2, 4];
+const PLAYBACK_SPEEDS = [0.5, 1, 2, 4];
 const TRAJECTORY_FADE_SECONDS = 2.8;
 const KILLFEED_FRESH_WINDOW_SECONDS = 5.0;
 
@@ -737,6 +737,7 @@ export default function RadarMap({
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
+  const [hoveredTimelineMarker, setHoveredTimelineMarker] = useState(null);
 
   const mapKey = useMemo(() => normalizeMapKey(mapName), [mapName]);
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || null;
@@ -766,6 +767,7 @@ export default function RadarMap({
   useEffect(() => {
     setCurrentTime(0);
     setIsPlaying(false);
+    setHoveredTimelineMarker(null);
   }, [activeRoundReplay?.roundNumber]);
 
   useEffect(() => {
@@ -1717,6 +1719,84 @@ export default function RadarMap({
   };
 
   const timelineMax = Math.max(maxReplayDuration, 10);
+  const scrubPercent = Math.min(100, Math.max(0, (currentTime / timelineMax) * 100));
+
+  const timelineMarkers = useMemo(() => {
+    if (!activeRoundReplay) return [];
+    const list = [];
+
+    for (let i = 0; i < (activeRoundReplay.kills || []).length; i++) {
+      const k = activeRoundReplay.kills[i];
+      const pct = Math.min(99, Math.max(1, (k.timeSeconds / timelineMax) * 100));
+      if (k.attackerSteamId === targetSteamId) {
+        list.push({
+          id: `tl-kill-${i}`,
+          kind: 'kill',
+          timeSeconds: k.timeSeconds,
+          pct,
+          label: `${formatClock(k.timeSeconds)} · Фраг з ${k.weapon}${k.isHeadshot ? ' (HS)' : ''}`,
+          sub: `Жертва: ${k.victimName}`,
+          z: 5,
+        });
+      } else if (k.victimSteamId === targetSteamId) {
+        list.push({
+          id: `tl-death-${i}`,
+          kind: 'death',
+          timeSeconds: k.timeSeconds,
+          pct,
+          label: `${formatClock(k.timeSeconds)} · Смерть від ${k.weapon}`,
+          sub: `Вбивця: ${k.attackerName}${k.isHeadshot ? ' (HS)' : ''}`,
+          z: 6,
+        });
+      } else {
+        list.push({
+          id: `tl-other-${i}`,
+          kind: 'other_kill',
+          timeSeconds: k.timeSeconds,
+          pct,
+          label: `${formatClock(k.timeSeconds)} · ${k.attackerName} → ${k.victimName}`,
+          sub: `${k.weapon}${k.isHeadshot ? ' (HS)' : ''}`,
+          z: 2,
+        });
+      }
+    }
+
+    if (activeRoundReplay.bombState?.plantTimeSeconds != null) {
+      const pt = activeRoundReplay.bombState.plantTimeSeconds;
+      list.push({
+        id: 'tl-c4-plant',
+        kind: 'c4_plant',
+        timeSeconds: pt,
+        pct: Math.min(99, Math.max(1, (pt / timelineMax) * 100)),
+        label: `${formatClock(pt)} · Плент C4${activeRoundReplay.bombState.site ? ` (${activeRoundReplay.bombState.site})` : ''}`,
+        sub: activeRoundReplay.bombState.planterName
+          ? `Встановив: ${activeRoundReplay.bombState.planterName}`
+          : 'Бомба встановлена',
+        z: 7,
+      });
+    }
+
+    if (activeRoundReplay.bombState?.defusedTimeSeconds != null) {
+      const dt = activeRoundReplay.bombState.defusedTimeSeconds;
+      list.push({
+        id: 'tl-c4-defused',
+        kind: 'c4_defused',
+        timeSeconds: dt,
+        pct: Math.min(99, Math.max(1, (dt / timelineMax) * 100)),
+        label: `${formatClock(dt)} · Дефʼюз C4`,
+        sub: 'Бомбу розміновано',
+        z: 6,
+      });
+    }
+
+    return list;
+  }, [activeRoundReplay, targetSteamId, timelineMax]);
+
+  const handleJumpToMarker = (timeSeconds) => {
+    const rewind = Math.max(0, (timeSeconds ?? 0) - 2.5);
+    setCurrentTime(rewind);
+    setIsPlaying(true);
+  };
 
   const highlightedSummaryText = useMemo(() => {
     if (!highlightedGrenade) return null;
@@ -2170,12 +2250,12 @@ export default function RadarMap({
           </div>
 
           {viewMode === 'replay' && activeRoundReplay && (
-            <div className="replay-controls">
+            <div className="replay-controls replay-player-dock">
               <div className="replay-controls-top">
                 <div className="replay-buttons">
                   <button
                     type="button"
-                    className="btn-play"
+                    className="btn-play display-font"
                     onClick={handleTogglePlay}
                     aria-label={isPlaying ? 'Пауза' : 'Відтворити'}
                   >
@@ -2195,9 +2275,9 @@ export default function RadarMap({
                   </button>
                 </div>
 
-                <div className="replay-time-readout mono">
-                  {formatClock(currentTime)}{' '}
-                  <span className="muted">/ {formatClock(timelineMax)}</span>
+                <div className="replay-time-readout display-font tabular">
+                  <span className="replay-time-cur">{formatClock(currentTime)}</span>
+                  <span className="muted"> / {formatClock(timelineMax)}</span>
                 </div>
 
                 <div className="speed-group" aria-label="Швидкість відтворення">
@@ -2205,7 +2285,7 @@ export default function RadarMap({
                     <button
                       key={s}
                       type="button"
-                      className={`speed-btn mono ${speed === s ? 'active' : ''}`}
+                      className={`speed-btn display-font tabular ${speed === s ? 'active' : ''}`}
                       onClick={() => setSpeed(s)}
                     >
                       {s}x
@@ -2215,84 +2295,127 @@ export default function RadarMap({
               </div>
 
               <div className="scrubber-wrap">
-                <div className="scrubber-markers" aria-hidden="true">
-                  {(activeRoundReplay.kills || []).map((k, idx) => {
-                    const pct = Math.min(100, Math.max(0, (k.timeSeconds / timelineMax) * 100));
-                    const cls =
-                      k.attackerSteamId === targetSteamId
-                        ? 'pin-kill'
-                        : k.victimSteamId === targetSteamId
-                          ? 'pin-death'
-                          : 'pin-other-kill';
-                    return (
-                      <span
-                        key={`k-${idx}`}
-                        className={`scrubber-pin ${cls}`}
-                        style={{ left: `${pct}%` }}
-                        title={`${formatClock(k.timeSeconds)} · ${k.attackerName} [${k.weapon}] ${k.victimName}`}
-                      />
-                    );
-                  })}
-                  {activeRoundReplay.bombState?.plantTimeSeconds != null && (
-                    <span
-                      className="scrubber-pin pin-c4-plant"
-                      style={{
-                        left: `${Math.min(
-                          100,
-                          Math.max(0, (activeRoundReplay.bombState.plantTimeSeconds / timelineMax) * 100)
-                        )}%`,
-                      }}
-                      title={`${formatClock(activeRoundReplay.bombState.plantTimeSeconds)} · C4 встановлено${
-                        activeRoundReplay.bombState.site ? ` (${activeRoundReplay.bombState.site})` : ''
-                      }`}
-                    />
+                <div className="scrubber-track-zone">
+                  {hoveredTimelineMarker && (
+                    <div
+                      className={`timeline-marker-tooltip tone-${hoveredTimelineMarker.kind}`}
+                      style={
+                        hoveredTimelineMarker.pct < 18
+                          ? { left: '0px', transform: 'none' }
+                          : hoveredTimelineMarker.pct > 82
+                            ? { right: '0px', left: 'auto', transform: 'none' }
+                            : {
+                                left: `${hoveredTimelineMarker.pct}%`,
+                                transform: 'translateX(-50%)',
+                              }
+                      }
+                      role="tooltip"
+                    >
+                      <div className="tmt-main tabular">{hoveredTimelineMarker.label}</div>
+                      <div className="tmt-sub">
+                        <span>{hoveredTimelineMarker.sub}</span>
+                        <span className="tmt-hint mono">Клік → -2.5с</span>
+                      </div>
+                    </div>
                   )}
-                  {activeRoundReplay.bombState?.defusedTimeSeconds != null && (
-                    <span
-                      className="scrubber-pin pin-c4-defused"
-                      style={{
-                        left: `${Math.min(
-                          100,
-                          Math.max(0, (activeRoundReplay.bombState.defusedTimeSeconds / timelineMax) * 100)
-                        )}%`,
-                      }}
-                      title={`${formatClock(activeRoundReplay.bombState.defusedTimeSeconds)} · C4 розміновано`}
-                    />
-                  )}
-                  {(activeRoundReplay.grenades || []).map((g, idx) => {
-                    const { det } = getGrenadeTimings(g);
-                    const pct = Math.min(100, Math.max(0, (det / timelineMax) * 100));
-                    return (
-                      <span
-                        key={`g-${idx}`}
-                        className={`scrubber-nade nade-dot-${(g.type || '').toLowerCase()}`}
-                        style={{ left: `${pct}%` }}
-                        title={`${formatClock(det)} · ${g.type} (${g.throwerName})`}
-                      />
-                    );
-                  })}
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={timelineMax}
+                    step={0.05}
+                    value={Math.min(currentTime, timelineMax)}
+                    style={{ '--scrub-pct': `${scrubPercent}%` }}
+                    onChange={(e) => {
+                      setIsPlaying(false);
+                      setCurrentTime(Number(e.target.value));
+                    }}
+                    className="replay-scrubber"
+                    aria-label="Час раунду"
+                  />
+
+                  <div className="scrubber-overlay-pins">
+                    {timelineMarkers.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`tl-marker tl-marker-${m.kind} ${
+                          hoveredTimelineMarker?.id === m.id ? 'is-hovered' : ''
+                        }`}
+                        style={{ left: `${m.pct}%`, zIndex: m.z }}
+                        onMouseEnter={() => setHoveredTimelineMarker(m)}
+                        onMouseLeave={() => setHoveredTimelineMarker(null)}
+                        onFocus={() => setHoveredTimelineMarker(m)}
+                        onBlur={() => setHoveredTimelineMarker(null)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleJumpToMarker(m.timeSeconds);
+                        }}
+                        aria-label={`${m.label} — перемотати за 2.5 секунди до події`}
+                      >
+                        {m.kind === 'death' ? (
+                          <svg
+                            viewBox="0 0 12 12"
+                            width="11"
+                            height="11"
+                            aria-hidden="true"
+                            className="tl-death-x"
+                          >
+                            <path
+                              d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8"
+                              stroke="currentColor"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        ) : (
+                          <span className="tl-shape" aria-hidden="true" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <input
-                  type="range"
-                  min={0}
-                  max={timelineMax}
-                  step={0.05}
-                  value={Math.min(currentTime, timelineMax)}
-                  onChange={(e) => {
-                    setIsPlaying(false);
-                    setCurrentTime(Number(e.target.value));
-                  }}
-                  className="replay-scrubber"
-                  aria-label="Час раунду"
-                />
+                {/* Subtle grenade detonation tick strip below slider */}
+                {(activeRoundReplay.grenades || []).length > 0 && (
+                  <div className="scrubber-nade-strip" aria-hidden="true">
+                    {(activeRoundReplay.grenades || []).map((g, idx) => {
+                      const { det } = getGrenadeTimings(g);
+                      const pct = Math.min(99, Math.max(1, (det / timelineMax) * 100));
+                      return (
+                        <span
+                          key={`g-${idx}`}
+                          className={`scrubber-nade nade-dot-${(g.type || '').toLowerCase()}`}
+                          style={{ left: `${pct}%` }}
+                          title={`${formatClock(det)} · ${g.type} (${g.throwerName})`}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
 
-                <div className="scrubber-ticks mono">
-                  <span>0:00</span>
-                  <span>{formatClock(timelineMax * 0.25)}</span>
-                  <span>{formatClock(timelineMax * 0.5)}</span>
-                  <span>{formatClock(timelineMax * 0.75)}</span>
-                  <span>{formatClock(timelineMax)}</span>
+                <div className="scrubber-bottom-row">
+                  <div className="scrubber-ticks mono tabular">
+                    <span>0:00</span>
+                    <span>{formatClock(timelineMax * 0.25)}</span>
+                    <span>{formatClock(timelineMax * 0.5)}</span>
+                    <span>{formatClock(timelineMax * 0.75)}</span>
+                    <span>{formatClock(timelineMax)}</span>
+                  </div>
+                  <div className="scrubber-pin-legend">
+                    <span className="spl-item">
+                      <span className="spl-dot spl-kill" />
+                      Фраг
+                    </span>
+                    <span className="spl-item">
+                      <span className="spl-cross">✕</span>
+                      Смерть
+                    </span>
+                    <span className="spl-item">
+                      <span className="spl-diamond" />
+                      C4
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

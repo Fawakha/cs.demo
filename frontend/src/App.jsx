@@ -3,6 +3,7 @@ import { analyzeDemo } from './api/demoApi.js';
 import { MOCK_DEMO_ANALYSIS } from './data/mockDemoData.js';
 import AnalysisForm from './components/AnalysisForm.jsx';
 import MetricCards from './components/MetricCards.jsx';
+import MatchHeroBanner from './components/MatchHeroBanner.jsx';
 import TopWeapons from './components/TopWeapons.jsx';
 import RadarMap from './components/RadarMap.jsx';
 import UtilityPanel from './components/UtilityPanel.jsx';
@@ -211,6 +212,9 @@ export default function App() {
 
         {!isLoading && analysis && (
           <div className="dashboard-stack">
+            {/* Match Hero Banner right below header/form */}
+            <MatchHeroBanner data={analysis} isMockMode={isMockMode} />
+
             {/* Prominent Two-Page Navigation Bar */}
             <nav className="page-nav-bar" aria-label="Навігація по розділах аналізу">
               <button

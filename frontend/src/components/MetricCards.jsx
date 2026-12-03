@@ -51,12 +51,9 @@ function matchesEconomyFilter(round, filterKey) {
   return true;
 }
 
-export default function MetricCards({ data, isMockMode }) {
-  const { summary, playerName, mapName, teamScore, opponentScore, totalRounds, steamId, rounds = [] } = data;
+export default function MetricCards({ data }) {
+  const { summary, teamScore, totalRounds, rounds = [] } = data;
   const [economyFilter, setEconomyFilter] = useState('all');
-
-  const isWin = teamScore > opponentScore;
-  const isDraw = teamScore === opponentScore;
 
   const filterCounts = useMemo(() => {
     const counts = { all: rounds.length, fullbuy: 0, force_eco: 0, pistol: 0 };
@@ -205,41 +202,6 @@ export default function MetricCards({ data, isMockMode }) {
 
   return (
     <div className="metrics-wrapper">
-      <div className="match-banner">
-        <div className="match-identity">
-          <div className="player-badge">{playerName?.slice(0, 2).toUpperCase() || 'CS'}</div>
-          <div>
-            <div className="match-player-row">
-              <h2 className="player-name">{playerName || 'Невідомий гравець'}</h2>
-              {isMockMode && <span className="pill pill-amber">MOCK DATA</span>}
-            </div>
-            <div className="match-meta mono">
-              <span>SteamID64: {steamId}</span>
-              <span className="meta-dot">•</span>
-              <span>Мапа: {mapName || 'Unknown'}</span>
-              <span className="meta-dot">•</span>
-              <span>Раундів: {totalRounds}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="match-score-group">
-          <div className={`score-pill ${isDraw ? 'draw' : isWin ? 'win' : 'loss'}`}>
-            <span className="score-label">{isDraw ? 'НІЧИЯ' : isWin ? 'ПЕРЕМОГА' : 'ПОРАЗКА'}</span>
-            <span className="score-value mono">
-              {teamScore} : {opponentScore}
-            </span>
-          </div>
-
-          <div className="early-death-chip" title="Смерті в перші 25 секунд після завершення freeze time">
-            <span className="early-dot" />
-            <span>
-              Ранні смерті (&lt;25с): <strong className="mono">{summary.earlyDeathsCount}</strong>
-            </span>
-          </div>
-        </div>
-      </div>
-
       {/* Economy Buy-Type Quick Filter */}
       {rounds.length > 0 && (
         <div className="economy-filter-bar">
@@ -279,7 +241,7 @@ export default function MetricCards({ data, isMockMode }) {
               <span className="kpi-label">{card.label}</span>
               <span className={`kpi-indicator tone-${card.tone}`} />
             </div>
-            <div className="kpi-value mono">{card.value}</div>
+            <div className="kpi-value display-font tabular">{card.value}</div>
             <div className="kpi-sub">{card.sub}</div>
           </article>
         ))}

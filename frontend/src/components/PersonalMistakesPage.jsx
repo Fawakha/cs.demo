@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import SkillRadarChart from './SkillRadarChart.jsx';
+import SideComparisonChart from './SideComparisonChart.jsx';
 
 function formatClock(seconds) {
   const safe = Math.max(0, Math.floor(seconds || 0));
@@ -164,13 +166,6 @@ export default function PersonalMistakesPage({
     return incidents.filter((i) => i.category === activeFilter);
   }, [incidents, activeFilter]);
 
-  const skillBars = [
-    { label: 'Aim Score', value: skill.aimScore ?? 0 },
-    { label: 'Positioning Score', value: skill.positioningScore ?? 0 },
-    { label: 'Utility Score', value: skill.utilityScore ?? 0 },
-    { label: 'Impact Score', value: skill.impactScore ?? 0 },
-  ];
-
   const multiKillSummary = [
     mk.twoKills ? `${mk.twoKills}×2K` : null,
     mk.threeKills ? `${mk.threeKills}×3K` : null,
@@ -212,8 +207,6 @@ export default function PersonalMistakesPage({
 
   // Game Sense & Economy Tab helpers
   const sideComp = gameSense.sideComparison || {};
-  const ctStats = sideComp.ct || { side: 'CT', roundsPlayed: 0, kills: 0, deaths: 0, kd: 0, adr: 0, hsPercent: 0, openDuelWinRate: 0, survivalRatePercent: 0, mistakesCount: 0 };
-  const tStats = sideComp.t || { side: 'T', roundsPlayed: 0, kills: 0, deaths: 0, kd: 0, adr: 0, hsPercent: 0, openDuelWinRate: 0, survivalRatePercent: 0, mistakesCount: 0 };
   const ppRetake = gameSense.postPlantRetake || {};
   const kastPct = gameSense.kastPercent ?? 0;
   const tradeEff = gameSense.teammateTradeEfficiency ?? 0;
@@ -246,50 +239,32 @@ export default function PersonalMistakesPage({
         })}
       </nav>
 
-      {/* SUB-TAB 1: Existing Mistakes & Skill content (100% preserved) */}
+      {/* SUB-TAB 1: Existing Mistakes & Skill content (upgraded with SVG Skill Radar + CT vs T Chart) */}
       {subTab === 'mistakes' && (
         <>
-          {/* Top Block: Skill Ratings + Mechanics */}
+          {/* Top Block: 2-Column Visual Grid (Skill Radar Chart + CT vs T Diverging Chart) + Mechanics KPIs */}
           <section className="panel">
-            <div className="panel-header">
+            <div className="panel-header compact">
               <div>
                 <div className="radar-title-row">
-                  <h2 className="panel-title">Особистий скіл та механіка</h2>
+                  <h2 className="panel-title">Особистий скіл та баланс сторін</h2>
                   <span className="pill pill-crimson mono">DEEP PERSONAL AUDIT</span>
                 </div>
                 <p className="panel-subtitle">
-                  Профіль скілу, дисципліна контр-стрейфу, швидкість першого влучання (TTD), клатчі та мультікіли.
+                  5-осьовий профіль скілу, двостороннє порівняння CT vs T, контр-стрейф, швидкість першого влучання (TTD), клатчі та мультікіли.
                 </p>
               </div>
             </div>
 
-            <div className="skill-bars-row-4">
-              {skillBars.map((bar) => {
-                const tone = getScoreTone(bar.value);
-                return (
-                  <div key={bar.label} className="skill-card-box">
-                    <div className="skill-bar-top">
-                      <span className="skill-bar-label">{bar.label}</span>
-                      <span className={`skill-bar-score mono tone-text-${tone}`}>
-                        {bar.value}
-                        <small>/100</small>
-                      </span>
-                    </div>
-                    <div className="progress-track">
-                      <div
-                        className={`progress-fill skill-fill-${tone}`}
-                        style={{ width: `${Math.max(4, Math.min(100, bar.value))}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="skill-viz-grid">
+              <SkillRadarChart skillProfile={skill} kastPercent={kastPct} />
+              <SideComparisonChart sideComparison={sideComp} showSummary={false} />
             </div>
 
             <div className="mechanics-kpi-grid">
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Counter-Strafe %</span>
-                <strong className="yvt-stat-val mono">
+                <strong className="yvt-stat-val display-font tabular">
                   {(personal.counterStrafeAccuracyPercent ?? 0).toFixed(1)}%
                 </strong>
                 <span className="yvt-stat-sub mono">
@@ -300,7 +275,7 @@ export default function PersonalMistakesPage({
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Avg Time to Damage</span>
                 <strong
-                  className={`yvt-stat-val mono ${
+                  className={`yvt-stat-val display-font tabular ${
                     avgTtd === 0 ? '' : avgTtd <= 340 ? 'text-good' : avgTtd <= 440 ? 'text-amber' : 'text-crimson'
                   }`}
                 >
@@ -313,7 +288,7 @@ export default function PersonalMistakesPage({
 
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Клатчі (1vX)</span>
-                <strong className="yvt-stat-val mono text-good">
+                <strong className="yvt-stat-val display-font tabular text-good">
                   {personal.clutchesWon ?? 0} / {personal.clutchesAttempted ?? 0}
                 </strong>
                 <span className="yvt-stat-sub">Виграні ситуації 1 проти всіх</span>
@@ -321,7 +296,7 @@ export default function PersonalMistakesPage({
 
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Мультікіл-раунди</span>
-                <strong className="yvt-stat-val mono">
+                <strong className="yvt-stat-val display-font tabular">
                   {mk.total ?? 0}
                 </strong>
                 <span className="yvt-stat-sub mono">
@@ -371,7 +346,7 @@ export default function PersonalMistakesPage({
                     <div className="mistake-cat-top">
                       <span className="mistake-cat-title">{card.title}</span>
                       <span
-                        className={`mistake-cat-count mono ${
+                        className={`mistake-cat-count display-font tabular ${
                           !hasIssues ? 'text-good' : card.accent === 'danger' ? 'text-crimson' : 'text-amber'
                         }`}
                       >
@@ -391,7 +366,7 @@ export default function PersonalMistakesPage({
               <div>
                 <h3 className="panel-title">Стрічка особистих інцидентів</h3>
                 <p className="panel-subtitle">
-                  Натисніть «Дивитись на радарі», щоб миттєво перемкнутися на 2D-реплей за 3 секунди до моменту помилки.
+                  Натисніть на кнопку-телепорт справа, щоб миттєво перемкнутися на потрібний раунд і секунду 2D-радару.
                 </p>
               </div>
 
@@ -436,29 +411,33 @@ export default function PersonalMistakesPage({
                       }
                     }}
                   >
-                    <div className="deep-inc-head">
-                      <div className="deep-inc-badges">
-                        <span className="pill pill-muted mono">
-                          Раунд {inc.roundNumber} · {formatClock(inc.timeSeconds)}
-                        </span>
-                        <span className="pill pill-crimson">
-                          {CATEGORY_LABELS[inc.category] || inc.category}
-                        </span>
+                    <div className="deep-inc-main">
+                      <div className="deep-inc-body">
+                        <div className="deep-inc-badges">
+                          <span
+                            className={`pill ${
+                              inc.severity === 'high' ? 'pill-crimson' : 'pill-amber'
+                            }`}
+                          >
+                            {CATEGORY_LABELS[inc.category] || inc.category}
+                          </span>
+                        </div>
+                        <h4 className="deep-inc-title">{inc.title}</h4>
+                        <p className="deep-inc-details">{inc.details}</p>
                       </div>
+
                       <button
                         type="button"
-                        className="btn-watch-radar mono"
+                        className="btn-teleport display-font tabular"
+                        title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
                         onClick={(e) => {
                           e.stopPropagation();
                           onInspectMistake?.(inc.roundNumber, inc.timeSeconds);
                         }}
                       >
-                        ▶ Дивитись на радарі
+                        ▶ R{inc.roundNumber} · {formatClock(inc.timeSeconds)}
                       </button>
                     </div>
-
-                    <h4 className="deep-inc-title">{inc.title}</h4>
-                    <p className="deep-inc-details">{inc.details}</p>
                   </article>
                 ))}
               </div>
@@ -514,7 +493,7 @@ export default function PersonalMistakesPage({
               <div className="preaim-main">
                 <div className="preaim-value-block">
                   <span className="yvt-stat-label">Середній кут Pre-Aim</span>
-                  <div className={`preaim-big-num mono tone-text-${preAimRating.tone}`}>
+                  <div className={`preaim-big-num display-font tabular tone-text-${preAimRating.tone}`}>
                     {preAimSamples > 0 ? `${preAimDeg.toFixed(1)}°` : '—'}
                   </div>
                   <span className="yvt-stat-sub mono">
@@ -697,7 +676,7 @@ export default function PersonalMistakesPage({
       {/* SUB-TAB 3: Game Sense & Economy Habits */}
       {subTab === 'gamesense' && (
         <>
-          {/* CT vs T Side Comparison */}
+          {/* CT vs T Diverging Side Comparison */}
           <section className="panel">
             <div className="panel-header compact">
               <div>
@@ -706,56 +685,12 @@ export default function PersonalMistakesPage({
                   <span className="pill pill-crimson mono">SIDE BREAKDOWN</span>
                 </div>
                 <p className="panel-subtitle">
-                  {sideComp.summary || 'Порівняння ключового імпакту, виживаності та кількості помилок у захисті та атаці.'}
+                  Двосторонній графік ефективності в захисті (CT) та атаці (T): K/D, ADR, Open Duels і виживаність.
                 </p>
               </div>
             </div>
 
-            <div className="side-compare-grid">
-              {[
-                { key: 'ct', label: 'Захист (CT)', cls: 'side-card-ct', stats: ctStats },
-                { key: 't', label: 'Атака (T)', cls: 'side-card-t', stats: tStats },
-              ].map(({ key, label, cls, stats }) => (
-                <article key={key} className={`side-compare-card ${cls}`}>
-                  <div className="side-card-head">
-                    <div className="side-card-title-group">
-                      <span className={`side-tag side-${key}`}>{key.toUpperCase()}</span>
-                      <h3 className="side-card-title">{label}</h3>
-                    </div>
-                    <span className="pill pill-muted mono">{stats.roundsPlayed} раундів</span>
-                  </div>
-
-                  <div className="side-metrics-grid">
-                    <div className="side-metric-cell">
-                      <span className="yvt-stat-label">K/D Ratio</span>
-                      <strong className={`mono ${stats.kd >= 1.1 ? 'text-good' : stats.kd >= 0.9 ? '' : 'text-crimson'}`}>
-                        {(stats.kd ?? 0).toFixed(2)}
-                      </strong>
-                      <span className="yvt-stat-sub mono">{stats.kills}K / {stats.deaths}D</span>
-                    </div>
-                    <div className="side-metric-cell">
-                      <span className="yvt-stat-label">ADR</span>
-                      <strong className={`mono ${stats.adr >= 85 ? 'text-good' : stats.adr < 68 ? 'text-crimson' : ''}`}>
-                        {(stats.adr ?? 0).toFixed(1)}
-                      </strong>
-                      <span className="yvt-stat-sub mono">HS {(stats.hsPercent ?? 0).toFixed(0)}%</span>
-                    </div>
-                    <div className="side-metric-cell">
-                      <span className="yvt-stat-label">Open Duels</span>
-                      <strong className="mono">{(stats.openDuelWinRate ?? 0).toFixed(1)}%</strong>
-                      <span className="yvt-stat-sub">Winrate перших дуелей</span>
-                    </div>
-                    <div className="side-metric-cell">
-                      <span className="yvt-stat-label">Виживаність</span>
-                      <strong className="mono">{(stats.survivalRatePercent ?? 0).toFixed(1)}%</strong>
-                      <span className="yvt-stat-sub mono">
-                        Помилок: <strong className={stats.mistakesCount > 3 ? 'text-crimson' : ''}>{stats.mistakesCount}</strong>
-                      </span>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
+            <SideComparisonChart sideComparison={sideComp} showSummary={true} />
           </section>
 
           {/* Stability: KAST%, Teammate Trade Efficiency, Post-Plant & Retakes */}
@@ -774,7 +709,7 @@ export default function PersonalMistakesPage({
                 <div className="kast-head">
                   <div>
                     <span className="yvt-stat-label">KAST% (Індекс стабільності)</span>
-                    <div className={`kast-big-val mono tone-text-${getScoreTone(kastPct)}`}>
+                    <div className={`kast-big-val display-font tabular tone-text-${getScoreTone(kastPct)}`}>
                       {kastPct.toFixed(1)}%
                     </div>
                   </div>
@@ -797,7 +732,7 @@ export default function PersonalMistakesPage({
                 <div className="kast-head">
                   <div>
                     <span className="yvt-stat-label">Твій % розміну тіммейтів</span>
-                    <div className={`kast-big-val mono tone-text-${getScoreTone(tradeEff + 20)}`}>
+                    <div className={`kast-big-val display-font tabular tone-text-${getScoreTone(tradeEff + 20)}`}>
                       {(gameSense.teammateTradeAttempts ?? 0) > 0 ? `${tradeEff.toFixed(1)}%` : '—'}
                     </div>
                   </div>
@@ -891,7 +826,7 @@ export default function PersonalMistakesPage({
             <div className="econ-kpi-grid">
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Одиночні форси (Solo Force)</span>
-                <strong className={`yvt-stat-val mono ${(econHabits.soloForceBuyCount ?? 0) > 0 ? 'text-crimson' : 'text-good'}`}>
+                <strong className={`yvt-stat-val display-font tabular ${(econHabits.soloForceBuyCount ?? 0) > 0 ? 'text-crimson' : 'text-good'}`}>
                   {econHabits.soloForceBuyCount ?? 0}
                 </strong>
                 <span className="yvt-stat-sub">Форс ≥$2500, коли 3+ тіммейти на еко</span>
@@ -899,7 +834,7 @@ export default function PersonalMistakesPage({
 
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Без кіта при $1000+</span>
-                <strong className={`yvt-stat-val mono ${(econHabits.noKitWithExcessMoneyCount ?? 0) > 0 ? 'text-amber' : 'text-good'}`}>
+                <strong className={`yvt-stat-val display-font tabular ${(econHabits.noKitWithExcessMoneyCount ?? 0) > 0 ? 'text-amber' : 'text-good'}`}>
                   {econHabits.noKitWithExcessMoneyCount ?? 0}
                 </strong>
                 <span className="yvt-stat-sub">CT Full Buy без кіта (у команди &lt; 3 кітів)</span>
@@ -907,7 +842,7 @@ export default function PersonalMistakesPage({
 
               <div className="yvt-stat-box">
                 <span className="yvt-stat-label">Злиті девайси (1v4 / 1v5)</span>
-                <strong className={`yvt-stat-val mono ${(econHabits.failedDoomedRetakeCount ?? 0) > 0 ? 'text-crimson' : 'text-good'}`}>
+                <strong className={`yvt-stat-val display-font tabular ${(econHabits.failedDoomedRetakeCount ?? 0) > 0 ? 'text-crimson' : 'text-good'}`}>
                   {econHabits.failedDoomedRetakeCount ?? 0}
                 </strong>
                 <span className="yvt-stat-sub">Смерть з AK/M4/AWP замість сейву</span>
@@ -934,29 +869,33 @@ export default function PersonalMistakesPage({
                       }
                     }}
                   >
-                    <div className="deep-inc-head">
-                      <div className="deep-inc-badges">
-                        <span className="pill pill-muted mono">
-                          Раунд {m.roundNumber} · {formatClock(m.timeSeconds)}
-                        </span>
-                        <span className="pill pill-crimson">
-                          {ECON_MISTAKE_LABELS[m.type] || m.type}
-                        </span>
+                    <div className="deep-inc-main">
+                      <div className="deep-inc-body">
+                        <div className="deep-inc-badges">
+                          <span
+                            className={`pill ${
+                              m.severity === 'high' ? 'pill-crimson' : 'pill-amber'
+                            }`}
+                          >
+                            {ECON_MISTAKE_LABELS[m.type] || m.type}
+                          </span>
+                        </div>
+                        <h4 className="deep-inc-title">{m.title}</h4>
+                        <p className="deep-inc-details">{m.description}</p>
                       </div>
+
                       <button
                         type="button"
-                        className="btn-watch-radar mono"
+                        className="btn-teleport display-font tabular"
+                        title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
                         onClick={(e) => {
                           e.stopPropagation();
                           onInspectMistake?.(m.roundNumber, m.timeSeconds);
                         }}
                       >
-                        ▶ Дивитись на радарі
+                        ▶ R{m.roundNumber} · {formatClock(m.timeSeconds)}
                       </button>
                     </div>
-
-                    <h4 className="deep-inc-title">{m.title}</h4>
-                    <p className="deep-inc-details">{m.description}</p>
                   </article>
                 ))}
               </div>
