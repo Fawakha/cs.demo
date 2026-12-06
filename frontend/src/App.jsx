@@ -1,9 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { analyzeDemo } from './api/demoApi.js';
-import { MOCK_DEMO_ANALYSIS } from './data/mockDemoData.js';
+import { analyzeDemo, switchDemoPlayer } from './api/demoApi.js';
+import { MOCK_DEMO_ANALYSIS, buildMockAnalysisForPlayer } from './data/mockDemoData.js';
 import AnalysisForm from './components/AnalysisForm.jsx';
 import MetricCards from './components/MetricCards.jsx';
 import MatchHeroBanner from './components/MatchHeroBanner.jsx';
+import MatchScoreboard from './components/MatchScoreboard.jsx';
 import TopWeapons from './components/TopWeapons.jsx';
 import RadarMap from './components/RadarMap.jsx';
 import UtilityPanel from './components/UtilityPanel.jsx';
@@ -11,17 +12,20 @@ import YouVsTeamPanel from './components/YouVsTeamPanel.jsx';
 import PersonalMistakesPage from './components/PersonalMistakesPage.jsx';
 import RoundsTimeline from './components/RoundsTimeline.jsx';
 import TacticBoard from './components/TacticBoard.jsx';
+import ProgressPage from './components/ProgressPage.jsx';
 
 export default function App() {
   const radarSectionRef = useRef(null);
 
-  const [mainSection, setMainSection] = useState('demo'); // 'demo' | 'tactics'
+  const [mainSection, setMainSection] = useState('demo'); // 'demo' | 'tactics' | 'progress'
   const [analysis, setAnalysis] = useState(null);
   const [activePage, setActivePage] = useState('overview'); // 'overview' | 'mistakes'
   const [jumpedFromMistakes, setJumpedFromMistakes] = useState(false);
 
   const [isMockMode, setIsMockMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [switchingSteamId, setSwitchingSteamId] = useState(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [error, setError] = useState('');
   const [selectedRound, setSelectedRound] = useState(null);
@@ -63,14 +67,62 @@ export default function App() {
       handleSelectRound(pickDefaultRound(result));
       setJumpRequest(null);
       setIsMockMode(false);
+      setHistoryRefreshKey((k) => k + 1);
     } catch (err) {
       setError(
         err?.message ||
-          'Не вдалося проаналізувати демку. Переконайтеся, що сервер запущений і .dem файл коректний.'
+          'Не вдалося проаналізувати демку. Переконайтеся, що сервер запущений і файл коректний.'
       );
     } finally {
       setIsLoading(false);
       setUploadProgress(null);
+    }
+  };
+
+  const handleSwitchPlayer = async (targetSteamId) => {
+    if (!analysis || !targetSteamId || targetSteamId === analysis.steamId || switchingSteamId) {
+      return;
+    }
+
+    if (isMockMode) {
+      const switched = buildMockAnalysisForPlayer(targetSteamId);
+      setAnalysis(switched);
+      setJumpedFromMistakes(false);
+      setHoveredGrenadeId(null);
+      setPinnedGrenadeId(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (!analysis.sessionId) {
+      setError('Кеш сесії відсутній — завантажте демку ще раз, щоб перемикати гравців.');
+      return;
+    }
+
+    setSwitchingSteamId(targetSteamId);
+    setError('');
+    try {
+      const next = await switchDemoPlayer({
+        sessionId: analysis.sessionId,
+        steamId: targetSteamId,
+      });
+      setAnalysis(next);
+      setJumpedFromMistakes(false);
+      setHoveredGrenadeId(null);
+      setPinnedGrenadeId(null);
+      const stillHasRound = (next.roundReplays || []).some(
+        (r) => r.roundNumber === selectedRound
+      );
+      if (!stillHasRound) {
+        handleSelectRound(pickDefaultRound(next));
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setError(
+        err?.message || 'Не вдалося перемкнути розбір на обраного гравця.'
+      );
+    } finally {
+      setSwitchingSteamId(null);
     }
   };
 
@@ -166,6 +218,13 @@ export default function App() {
             >
               Тактична дошка
             </button>
+            <button
+              type="button"
+              className={`header-nav-btn ${mainSection === 'progress' ? 'active' : ''}`}
+              onClick={() => setMainSection('progress')}
+            >
+              Мій прогрес
+            </button>
           </nav>
 
           <div className="topbar-status mono">
@@ -178,6 +237,8 @@ export default function App() {
       <main className="main-content">
         {mainSection === 'tactics' ? (
           <TacticBoard />
+        ) : mainSection === 'progress' ? (
+          <ProgressPage isMockMode={isMockMode} refreshKey={historyRefreshKey} />
         ) : (
           <>
             <AnalysisForm
@@ -329,6 +390,16 @@ export default function App() {
                     }}
                   />
                 </div>
+
+                <MatchScoreboard
+                  scoreboard={analysis.scoreboard || []}
+                  activeSteamId={analysis.steamId}
+                  teamScore={analysis.teamScore}
+                  opponentScore={analysis.opponentScore}
+                  switchingSteamId={switchingSteamId}
+                  onSwitchPlayer={handleSwitchPlayer}
+                  canSwitch={isMockMode || Boolean(analysis.sessionId)}
+                />
 
                 <UtilityPanel
                   summary={analysis.summary}

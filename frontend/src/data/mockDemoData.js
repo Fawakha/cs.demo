@@ -2009,3 +2009,450 @@ MOCK_DEMO_ANALYSIS.advancedAnalytics = {
     ],
   },
 };
+
+// Full 10-player Scoreboard for Mock Demo Mode
+export const MOCK_SCOREBOARD = [
+  { steamId: '76561198084219504', name: 'PulseRifler', team: 'T', teamGroup: 0, kills: 24, deaths: 16, assists: 5, kdRatio: 1.5, adr: 97.0, hsPercent: 54.2, kastPercent: 78.3, rating: 1.38 },
+  { steamId: '76561198043981207', name: 'sh4dow_awp', team: 'T', teamGroup: 0, kills: 21, deaths: 14, assists: 3, kdRatio: 1.5, adr: 84.6, hsPercent: 28.6, kastPercent: 73.9, rating: 1.24 },
+  { steamId: '76561198195402389', name: 'LurkerUA', team: 'T', teamGroup: 0, kills: 17, deaths: 15, assists: 6, kdRatio: 1.13, adr: 76.2, hsPercent: 58.8, kastPercent: 73.9, rating: 1.09 },
+  { steamId: '76561198112045611', name: 'm1rage_igl', team: 'T', teamGroup: 0, kills: 14, deaths: 17, assists: 9, kdRatio: 0.82, adr: 69.8, hsPercent: 42.9, kastPercent: 69.6, rating: 0.96 },
+  { steamId: '76561198207841192', name: 'anchorB', team: 'T', teamGroup: 0, kills: 12, deaths: 16, assists: 4, kdRatio: 0.75, adr: 61.5, hsPercent: 50.0, kastPercent: 65.2, rating: 0.85 },
+
+  { steamId: '76561198055190823', name: 'k0bra', team: 'CT', teamGroup: 1, kills: 22, deaths: 17, assists: 4, kdRatio: 1.29, adr: 91.4, hsPercent: 59.1, kastPercent: 73.9, rating: 1.23 },
+  { steamId: '76561198099114560', name: 'savage', team: 'CT', teamGroup: 1, kills: 18, deaths: 16, assists: 3, kdRatio: 1.13, adr: 79.3, hsPercent: 33.3, kastPercent: 69.6, rating: 1.08 },
+  { steamId: '76561198077823415', name: 'vortex', team: 'CT', teamGroup: 1, kills: 15, deaths: 18, assists: 5, kdRatio: 0.83, adr: 71.1, hsPercent: 46.7, kastPercent: 65.2, rating: 0.92 },
+  { steamId: '76561198133472901', name: 'froz1k', team: 'CT', teamGroup: 1, kills: 13, deaths: 18, assists: 6, kdRatio: 0.72, adr: 65.4, hsPercent: 38.5, kastPercent: 60.9, rating: 0.84 },
+  { steamId: '76561198164209118', name: 'n3xus', team: 'CT', teamGroup: 1, kills: 10, deaths: 19, assists: 4, kdRatio: 0.53, adr: 54.8, hsPercent: 40.0, kastPercent: 56.5, rating: 0.71 },
+];
+
+function buildSkillBreakdown({
+  hsPct,
+  csPct,
+  adr,
+  preAimDeg,
+  survivalPct,
+  dryEarly,
+  overpeeks,
+  nadeHand,
+  utilDmg,
+  flashed,
+  unusedNades,
+  selfFlash,
+  openK,
+  openD,
+  multiKills,
+  clutchesWon,
+  clutchesAtt,
+  kd,
+  kastRounds,
+  totalRounds,
+  kastPct,
+  survivedRounds,
+  tradeKills,
+}) {
+  return {
+    aim: [
+      { label: 'HS%', value: `${hsPct.toFixed(1)}%`, tone: hsPct >= 50 ? 'good' : hsPct >= 35 ? 'warning' : 'danger' },
+      { label: 'Counter-Strafe%', value: `${csPct.toFixed(1)}%`, tone: csPct >= 80 ? 'good' : csPct >= 65 ? 'warning' : 'danger' },
+      { label: 'ADR', value: `${adr.toFixed(1)}`, tone: adr >= 85 ? 'good' : adr >= 68 ? 'warning' : 'danger' },
+      { label: 'Pre-Aim°', value: `${preAimDeg.toFixed(1)}°`, tone: preAimDeg < 6 ? 'good' : preAimDeg <= 11 ? 'warning' : 'danger' },
+    ],
+    positioning: [
+      { label: 'Виживаність%', value: `${survivalPct.toFixed(1)}%`, tone: survivalPct >= 38 ? 'good' : survivalPct >= 26 ? 'warning' : 'danger' },
+      { label: 'Соло ранні смерті', value: String(dryEarly), tone: dryEarly === 0 ? 'good' : dryEarly <= 2 ? 'warning' : 'danger' },
+      { label: 'Перепіки', value: String(overpeeks), tone: overpeeks === 0 ? 'good' : overpeeks <= 2 ? 'warning' : 'danger' },
+      { label: 'Смерті з гранатою', value: String(nadeHand), tone: nadeHand === 0 ? 'good' : nadeHand === 1 ? 'warning' : 'danger' },
+    ],
+    utility: [
+      { label: 'Урон гранатами', value: `${utilDmg} HP`, tone: utilDmg >= 180 ? 'good' : utilDmg >= 80 ? 'warning' : 'danger' },
+      { label: 'Засліплено ворогів', value: String(flashed), tone: flashed >= 8 ? 'good' : flashed >= 3 ? 'warning' : 'danger' },
+      { label: 'Втрачено гранат', value: `${unusedNades} шт.`, tone: unusedNades <= 4 ? 'good' : unusedNades <= 8 ? 'warning' : 'danger' },
+      { label: 'Самофлеші', value: String(selfFlash), tone: selfFlash === 0 ? 'good' : selfFlash <= 1 ? 'warning' : 'danger' },
+    ],
+    impact: [
+      { label: 'Open Duels', value: `+${openK} / -${openD}`, tone: openK >= openD ? 'good' : 'danger' },
+      { label: 'Мультікіли', value: String(multiKills), tone: multiKills >= 4 ? 'good' : multiKills >= 2 ? 'warning' : 'danger' },
+      { label: 'Клатчі', value: `${clutchesWon}/${clutchesAtt}`, tone: clutchesWon > 0 ? 'good' : clutchesAtt === 0 ? 'neutral' : 'warning' },
+      { label: 'K/D', value: kd.toFixed(2), tone: kd >= 1.15 ? 'good' : kd >= 0.95 ? 'warning' : 'danger' },
+    ],
+    kast: [
+      { label: 'Раундів із K/A/S/T', value: `${kastRounds} / ${totalRounds}`, tone: kastPct >= 72 ? 'good' : kastPct >= 60 ? 'warning' : 'danger' },
+      { label: 'KAST%', value: `${kastPct.toFixed(1)}%`, tone: kastPct >= 72 ? 'good' : kastPct >= 60 ? 'warning' : 'danger' },
+      { label: 'Вижив у раундах', value: `${survivedRounds} / ${totalRounds}`, tone: survivalPct >= 35 ? 'good' : 'neutral' },
+      { label: 'Розмінні фраги', value: String(tradeKills), tone: tradeKills >= 3 ? 'good' : 'neutral' },
+    ],
+  };
+}
+
+MOCK_DEMO_ANALYSIS.scoreboard = MOCK_SCOREBOARD;
+MOCK_DEMO_ANALYSIS.personalAnalysis.skillProfile.breakdown = buildSkillBreakdown({
+  hsPct: 54.2,
+  csPct: 81.4,
+  adr: 97.0,
+  preAimDeg: 7.4,
+  survivalPct: 30.4,
+  dryEarly: 1,
+  overpeeks: 2,
+  nadeHand: 1,
+  utilDmg: 312,
+  flashed: 14,
+  unusedNades: 6,
+  selfFlash: 1,
+  openK: 5,
+  openD: 3,
+  multiKills: 5,
+  clutchesWon: 2,
+  clutchesAtt: 3,
+  kd: 1.5,
+  kastRounds: 18,
+  totalRounds: 23,
+  kastPct: 78.3,
+  survivedRounds: 7,
+  tradeKills: 5,
+});
+
+// Switch active player seamlessly in Demo/Mock mode for all 10 scoreboard players
+export function buildMockAnalysisForPlayer(steamId) {
+  if (!steamId || steamId === MOCK_DEMO_ANALYSIS.steamId) {
+    return MOCK_DEMO_ANALYSIS;
+  }
+
+  const row = MOCK_SCOREBOARD.find((p) => p.steamId === steamId);
+  if (!row) return MOCK_DEMO_ANALYSIS;
+
+  const isOppTeam = row.teamGroup === 1;
+  const totalRounds = MOCK_DEMO_ANALYSIS.totalRounds;
+  const teamScore = isOppTeam ? MOCK_DEMO_ANALYSIS.opponentScore : MOCK_DEMO_ANALYSIS.teamScore;
+  const opponentScore = isOppTeam ? MOCK_DEMO_ANALYSIS.teamScore : MOCK_DEMO_ANALYSIS.opponentScore;
+  const headshots = Math.round((row.kills * row.hsPercent) / 100);
+  const totalDamage = Math.round(row.adr * totalRounds);
+  const kastRounds = Math.round((row.kastPercent / 100) * totalRounds);
+  const survivedRounds = Math.max(2, totalRounds - row.deaths);
+  const survivalPct = (survivedRounds / totalRounds) * 100;
+
+  const csPct = Math.max(62, Math.min(91, Math.round((66 + row.rating * 15) * 10) / 10));
+  const preAimDeg = Math.max(4.8, Math.min(13.5, Math.round((13.4 - row.rating * 4.2) * 10) / 10));
+  const openK = Math.max(1, Math.round(row.kills / 5.5));
+  const openD = Math.max(1, Math.round(row.deaths / 5.2));
+  const openWr = Math.round((openK / Math.max(1, openK + openD)) * 1000) / 10;
+  const utilDmg = Math.max(65, Math.round(120 + row.assists * 28));
+  const flashed = Math.max(3, Math.round(row.assists * 2.1 + 3));
+  const tradeKills = Math.max(1, Math.round(row.kills / 5));
+  const multiKillsTotal = Math.max(1, Math.round((row.kills - 6) / 4));
+  const clutchesAtt = Math.max(1, Math.round(row.rating * 2));
+  const clutchesWon = Math.min(clutchesAtt, row.rating >= 1.1 ? 1 : 0);
+  const dryEarly = row.rating >= 1.15 ? 1 : 2;
+  const overpeeks = row.rating >= 1.1 ? 1 : 2;
+  const nadeHand = row.rating >= 1.2 ? 0 : 1;
+  const unusedNades = Math.max(3, Math.round(11 - row.rating * 4));
+  const selfFlash = row.rating >= 1.1 ? 0 : 1;
+
+  const aimScore = Math.max(32, Math.min(95, Math.round(22 + row.hsPercent * 0.4 + csPct * 0.38 + Math.min(row.kdRatio, 2) * 12)));
+  const positioningScore = Math.max(34, Math.min(92, Math.round(52 + survivalPct * 0.65 - dryEarly * 5 - overpeeks * 4)));
+  const utilityScore = Math.max(35, Math.min(94, Math.round(38 + (utilDmg / totalRounds) * 1.9 + (flashed / totalRounds) * 20)));
+  const impactScore = Math.max(30, Math.min(96, Math.round(24 + row.adr * 0.5 + multiKillsTotal * 4 + clutchesWon * 7)));
+
+  const nextScoreboard = MOCK_SCOREBOARD.map((p) => ({
+    ...p,
+    teamGroup: p.teamGroup === row.teamGroup ? 0 : 1,
+  })).sort((a, b) => a.teamGroup - b.teamGroup || b.rating - a.rating);
+
+  return {
+    ...MOCK_DEMO_ANALYSIS,
+    steamId: row.steamId,
+    playerName: row.name,
+    teamScore,
+    opponentScore,
+    scoreboard: nextScoreboard,
+    summary: {
+      ...MOCK_DEMO_ANALYSIS.summary,
+      kills: row.kills,
+      deaths: row.deaths,
+      assists: row.assists,
+      kdRatio: row.kdRatio,
+      totalDamage,
+      adr: row.adr,
+      headshots,
+      headshotPercentage: row.hsPercent,
+      openKills: openK,
+      openDeaths: openD,
+      openDuelsWinrate: openWr,
+      earlyDeathsCount: dryEarly + 1,
+      enemiesFlashed: flashed,
+      utilityDamage: utilDmg,
+      tradeKills,
+    },
+    personalAnalysis: {
+      ...MOCK_DEMO_ANALYSIS.personalAnalysis,
+      counterStrafeAccuracyPercent: csPct,
+      diedWithGrenadeInHand: nadeHand,
+      diedWithUnusedUtilityCount: unusedNades,
+      selfFlashCount: selfFlash,
+      dryEarlyDeathCount: dryEarly,
+      clutchesAttempted: clutchesAtt,
+      clutchesWon,
+      multiKillRounds: {
+        twoKills: Math.max(1, multiKillsTotal - 1),
+        threeKills: multiKillsTotal >= 3 ? 1 : 0,
+        fourKills: 0,
+        fiveKills: 0,
+        total: multiKillsTotal,
+      },
+      skillProfile: {
+        aimScore,
+        positioningScore,
+        utilityScore,
+        impactScore,
+        breakdown: buildSkillBreakdown({
+          hsPct: row.hsPercent,
+          csPct,
+          adr: row.adr,
+          preAimDeg,
+          survivalPct,
+          dryEarly,
+          overpeeks,
+          nadeHand,
+          utilDmg,
+          flashed,
+          unusedNades,
+          selfFlash,
+          openK,
+          openD,
+          multiKills: multiKillsTotal,
+          clutchesWon,
+          clutchesAtt,
+          kd: row.kdRatio,
+          kastRounds,
+          totalRounds,
+          kastPct: row.kastPercent,
+          survivedRounds,
+          tradeKills,
+        }),
+      },
+    },
+    advancedAnalytics: {
+      ...MOCK_DEMO_ANALYSIS.advancedAnalytics,
+      mechanicsBreakdown: {
+        ...MOCK_DEMO_ANALYSIS.advancedAnalytics.mechanicsBreakdown,
+        avgPreAimDegrees: preAimDeg,
+      },
+      gameSenseAnalytics: {
+        ...MOCK_DEMO_ANALYSIS.advancedAnalytics.gameSenseAnalytics,
+        kastPercent: row.kastPercent,
+        kastRounds,
+      },
+    },
+  };
+}
+
+// Sample progress history dataset for Demo Mode on "Мій прогрес" tab
+export const MOCK_MATCH_HISTORY = [
+  {
+    id: 'demo-h8',
+    analyzedAtUtc: '2026-12-06T11:20:00Z',
+    fileName: 'match730_de_mirage_premier.dem',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_mirage',
+    teamScore: 13,
+    opponentScore: 10,
+    result: 'Win',
+    kills: 24,
+    deaths: 16,
+    assists: 5,
+    kdRatio: 1.5,
+    adr: 97.0,
+    hsPercent: 54.2,
+    kastPercent: 78.3,
+    counterStrafePercent: 81.4,
+    avgPreAimDegrees: 7.4,
+    avgTimeToDamageMs: 326,
+    aimScore: 84,
+    positioningScore: 76,
+    utilityScore: 79,
+    impactScore: 88,
+    mistakesCount: 6,
+  },
+  {
+    id: 'demo-h7',
+    analyzedAtUtc: '2026-12-05T20:45:00Z',
+    fileName: 'faceit_de_ancient_ot.dem.zst',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_ancient',
+    teamScore: 16,
+    opponentScore: 14,
+    result: 'Win',
+    kills: 27,
+    deaths: 21,
+    assists: 6,
+    kdRatio: 1.29,
+    adr: 91.2,
+    hsPercent: 51.9,
+    kastPercent: 76.7,
+    counterStrafePercent: 80.1,
+    avgPreAimDegrees: 7.9,
+    avgTimeToDamageMs: 338,
+    aimScore: 81,
+    positioningScore: 74,
+    utilityScore: 75,
+    impactScore: 84,
+    mistakesCount: 7,
+  },
+  {
+    id: 'demo-h6',
+    analyzedAtUtc: '2026-12-04T19:10:00Z',
+    fileName: 'match730_de_inferno.dem.bz2',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_inferno',
+    teamScore: 10,
+    opponentScore: 13,
+    result: 'Loss',
+    kills: 18,
+    deaths: 17,
+    assists: 4,
+    kdRatio: 1.06,
+    adr: 82.4,
+    hsPercent: 48.0,
+    kastPercent: 69.6,
+    counterStrafePercent: 77.5,
+    avgPreAimDegrees: 8.6,
+    avgTimeToDamageMs: 362,
+    aimScore: 75,
+    positioningScore: 68,
+    utilityScore: 72,
+    impactScore: 74,
+    mistakesCount: 9,
+  },
+  {
+    id: 'demo-h5',
+    analyzedAtUtc: '2026-12-03T22:05:00Z',
+    fileName: 'faceit_de_mirage_02.dem.zst',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_mirage',
+    teamScore: 13,
+    opponentScore: 7,
+    result: 'Win',
+    kills: 21,
+    deaths: 12,
+    assists: 5,
+    kdRatio: 1.75,
+    adr: 102.5,
+    hsPercent: 57.1,
+    kastPercent: 85.0,
+    counterStrafePercent: 82.8,
+    avgPreAimDegrees: 6.9,
+    avgTimeToDamageMs: 318,
+    aimScore: 87,
+    positioningScore: 81,
+    utilityScore: 76,
+    impactScore: 91,
+    mistakesCount: 4,
+  },
+  {
+    id: 'demo-h4',
+    analyzedAtUtc: '2026-12-02T18:30:00Z',
+    fileName: 'match730_de_dust2.dem',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_dust2',
+    teamScore: 8,
+    opponentScore: 13,
+    result: 'Loss',
+    kills: 15,
+    deaths: 17,
+    assists: 3,
+    kdRatio: 0.88,
+    adr: 74.1,
+    hsPercent: 46.7,
+    kastPercent: 66.7,
+    counterStrafePercent: 74.2,
+    avgPreAimDegrees: 9.2,
+    avgTimeToDamageMs: 389,
+    aimScore: 71,
+    positioningScore: 62,
+    utilityScore: 64,
+    impactScore: 66,
+    mistakesCount: 11,
+  },
+  {
+    id: 'demo-h3',
+    analyzedAtUtc: '2026-12-01T21:15:00Z',
+    fileName: 'faceit_de_anubis.dem.zst',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_anubis',
+    teamScore: 13,
+    opponentScore: 9,
+    result: 'Win',
+    kills: 19,
+    deaths: 15,
+    assists: 6,
+    kdRatio: 1.27,
+    adr: 86.3,
+    hsPercent: 52.6,
+    kastPercent: 72.7,
+    counterStrafePercent: 76.0,
+    avgPreAimDegrees: 8.8,
+    avgTimeToDamageMs: 374,
+    aimScore: 76,
+    positioningScore: 70,
+    utilityScore: 71,
+    impactScore: 79,
+    mistakesCount: 8,
+  },
+  {
+    id: 'demo-h2',
+    analyzedAtUtc: '2026-11-30T17:40:00Z',
+    fileName: 'match730_de_inferno_01.dem.bz2',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_inferno',
+    teamScore: 13,
+    opponentScore: 11,
+    result: 'Win',
+    kills: 17,
+    deaths: 17,
+    assists: 5,
+    kdRatio: 1.0,
+    adr: 77.8,
+    hsPercent: 47.1,
+    kastPercent: 70.8,
+    counterStrafePercent: 71.8,
+    avgPreAimDegrees: 9.8,
+    avgTimeToDamageMs: 405,
+    aimScore: 69,
+    positioningScore: 65,
+    utilityScore: 67,
+    impactScore: 72,
+    mistakesCount: 10,
+  },
+  {
+    id: 'demo-h1',
+    analyzedAtUtc: '2026-11-29T19:00:00Z',
+    fileName: 'match730_de_mirage_00.dem',
+    steamId: '76561198084219504',
+    playerName: 'PulseRifler',
+    mapName: 'de_mirage',
+    teamScore: 9,
+    opponentScore: 13,
+    result: 'Loss',
+    kills: 14,
+    deaths: 18,
+    assists: 2,
+    kdRatio: 0.78,
+    adr: 68.5,
+    hsPercent: 42.9,
+    kastPercent: 63.6,
+    counterStrafePercent: 68.4,
+    avgPreAimDegrees: 10.6,
+    avgTimeToDamageMs: 424,
+    aimScore: 64,
+    positioningScore: 59,
+    utilityScore: 58,
+    impactScore: 61,
+    mistakesCount: 13,
+  },
+];

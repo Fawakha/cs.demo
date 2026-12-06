@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="DemoFile.Game.Cs" Version="0.47.1" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('app.ico')">

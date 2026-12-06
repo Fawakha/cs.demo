@@ -4,6 +4,8 @@ const API_BASE = import.meta.env.PROD
 
 const ANALYZE_ENDPOINT = `${API_BASE}/api/demo/analyze`;
 const PLAYERS_ENDPOINT = `${API_BASE}/api/demo/players`;
+const SWITCH_PLAYER_ENDPOINT = `${API_BASE}/api/demo/switch-player`;
+const HISTORY_ENDPOINT = `${API_BASE}/api/history`;
 
 function postFormWithProgress({ url, formData, totalBytes, onProgress, signal }) {
   return new Promise((resolve, reject) => {
@@ -118,4 +120,56 @@ export function analyzeDemo({ demoFile, steamId, onProgress, signal }) {
     onProgress,
     signal,
   });
+}
+
+export async function switchDemoPlayer({ sessionId, steamId, signal }) {
+  const res = await fetch(SWITCH_PLAYER_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId, steamId: String(steamId).trim() }),
+    signal,
+  });
+
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!res.ok) {
+    throw new Error(
+      payload?.error ||
+        payload?.detail ||
+        payload?.title ||
+        `Не вдалося перемкнути гравця (${res.status}).`
+    );
+  }
+
+  return payload;
+}
+
+export async function fetchMatchHistory({ signal } = {}) {
+  const res = await fetch(HISTORY_ENDPOINT, { method: 'GET', signal });
+  if (!res.ok) {
+    throw new Error(`Не вдалося завантажити історію матчів (${res.status}).`);
+  }
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function deleteMatchHistoryItem(id) {
+  const res = await fetch(`${HISTORY_ENDPOINT}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+    throw new Error(payload?.error || `Не вдалося видалити запис (${res.status}).`);
+  }
+  return true;
 }

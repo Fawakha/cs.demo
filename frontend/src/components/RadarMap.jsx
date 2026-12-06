@@ -1972,6 +1972,79 @@ export default function RadarMap({
     setIsPlaying(true);
   };
 
+  // Keyboard hotkeys for 2D Replay Player (when focus is not inside an input/select/textarea)
+  const hotkeyCtxRef = useRef({});
+  hotkeyCtxRef.current = {
+    enabled: viewMode === 'replay' && Boolean(activeRoundReplay),
+    timelineMax,
+    handleTogglePlay,
+    handlePrevRound,
+    handleNextRound,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const ctx = hotkeyCtxRef.current;
+      if (!ctx.enabled) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const el = document.activeElement;
+      const tag = el?.tagName?.toUpperCase();
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        ctx.handleTogglePlay();
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setCurrentTime((prev) => Math.max(0, Number((prev - 3).toFixed(2))));
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setCurrentTime((prev) =>
+          Math.min(ctx.timelineMax, Number((prev + 3).toFixed(2)))
+        );
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        ctx.handlePrevRound();
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        ctx.handleNextRound();
+        return;
+      }
+
+      const speedIndexMap = { '1': 0, '2': 1, '3': 2, '4': 3 };
+      if (Object.prototype.hasOwnProperty.call(speedIndexMap, e.key)) {
+        const nextSpeed = PLAYBACK_SPEEDS[speedIndexMap[e.key]];
+        if (nextSpeed) {
+          e.preventDefault();
+          setSpeed(nextSpeed);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const highlightedSummaryText = useMemo(() => {
     if (!highlightedGrenade) return null;
     const { throwT, det } = getGrenadeTimings(highlightedGrenade);
@@ -2485,6 +2558,35 @@ export default function RadarMap({
                       {s}x
                     </button>
                   ))}
+
+                  <div className="replay-hotkeys-wrap">
+                    <button
+                      type="button"
+                      className="replay-hotkeys-btn"
+                      aria-label="Гарячі клавіші 2D-плеєра"
+                    >
+                      ⌨
+                    </button>
+                    <div className="replay-hotkeys-popover" role="tooltip">
+                      <div className="rhp-title display-font">Гарячі клавіші плеєра</div>
+                      <div className="rhp-row">
+                        <kbd>Space</kbd>
+                        <span>Play / Pause</span>
+                      </div>
+                      <div className="rhp-row">
+                        <kbd>←</kbd> <kbd>→</kbd>
+                        <span>Перемотка -3с / +3с</span>
+                      </div>
+                      <div className="rhp-row">
+                        <kbd>↑</kbd> <kbd>↓</kbd>
+                        <span>Попередній / Наступний раунд</span>
+                      </div>
+                      <div className="rhp-row">
+                        <kbd>1</kbd>–<kbd>4</kbd>
+                        <span>Швидкість 0.5x / 1x / 2x / 4x</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 

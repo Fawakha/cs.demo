@@ -19,62 +19,85 @@ function getToneColor(val) {
   return '#FF2A44';
 }
 
+function getMetricToneColor(tone) {
+  if (tone === 'good') return '#10B981';
+  if (tone === 'warning') return '#F59E0B';
+  if (tone === 'danger') return '#FF4D63';
+  return '#E2E8F0';
+}
+
 export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
   const skill = skillProfile || {};
+  const breakdown = skill.breakdown || {};
   const clamp = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 
   const axes = [
     {
       key: 'aim',
       label: 'AIM',
+      subtitle: 'Стрільба та механіка',
       raw: clamp(skill.aimScore),
       display: `${Math.round(clamp(skill.aimScore))}`,
       angle: -90,
       anchor: 'middle',
       dx: 0,
       dy: -16,
+      tooltipPos: 'bottom',
+      items: Array.isArray(breakdown.aim) ? breakdown.aim : [],
     },
     {
       key: 'positioning',
       label: 'POSITIONING',
+      subtitle: 'Позиціонування та дисципліна',
       raw: clamp(skill.positioningScore),
       display: `${Math.round(clamp(skill.positioningScore))}`,
       angle: -18,
       anchor: 'start',
       dx: 14,
       dy: -4,
+      tooltipPos: 'left',
+      items: Array.isArray(breakdown.positioning) ? breakdown.positioning : [],
     },
     {
       key: 'utility',
       label: 'UTILITY',
+      subtitle: 'Ефективність гранат',
       raw: clamp(skill.utilityScore),
       display: `${Math.round(clamp(skill.utilityScore))}`,
       angle: 54,
       anchor: 'start',
       dx: 12,
       dy: 14,
+      tooltipPos: 'top-left',
+      items: Array.isArray(breakdown.utility) ? breakdown.utility : [],
     },
     {
       key: 'impact',
       label: 'IMPACT',
+      subtitle: 'Вплив на перемоги в раундах',
       raw: clamp(skill.impactScore),
       display: `${Math.round(clamp(skill.impactScore))}`,
       angle: 126,
       anchor: 'end',
       dx: -12,
       dy: 14,
+      tooltipPos: 'top-right',
+      items: Array.isArray(breakdown.impact) ? breakdown.impact : [],
     },
     {
       key: 'kast',
       label: 'KAST%',
+      subtitle: 'Kill / Assist / Survive / Traded',
       raw: clamp(kastPercent),
       display: `${clamp(kastPercent).toFixed(1)}%`,
       angle: 198,
       anchor: 'end',
       dx: -14,
       dy: -4,
+      tooltipPos: 'right',
+      items: Array.isArray(breakdown.kast) ? breakdown.kast : [],
     },
   ];
 
@@ -91,12 +114,14 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
     .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(' ');
 
+  const hoveredAxis = hoveredIdx !== null ? axes[hoveredIdx] : null;
+
   return (
     <div className="viz-card skill-radar-card">
       <div className="viz-card-head">
         <div>
           <h3 className="viz-card-title display-font">Профіль скілу</h3>
-          <p className="viz-card-sub">5-осьовий радар ключових аспектів гри</p>
+          <p className="viz-card-sub">Наведи на будь-яку вісь, щоб побачити точну розшифровку</p>
         </div>
         <div className="radar-overall-pill display-font tabular">
           <span className="radar-overall-label">OVR</span>
@@ -170,10 +195,10 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 y2={outer.y}
                 stroke={
                   isActive
-                    ? 'rgba(255, 42, 68, 0.55)'
+                    ? 'rgba(255, 42, 68, 0.65)'
                     : 'rgba(255, 255, 255, 0.08)'
                 }
-                strokeWidth={isActive ? 1.6 : 1}
+                strokeWidth={isActive ? 1.8 : 1}
               />
             );
           })}
@@ -212,18 +237,23 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 className="radar-vertex-group"
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
+                onFocus={() => setHoveredIdx(idx)}
+                onBlur={() => setHoveredIdx(null)}
+                tabIndex={0}
+                role="button"
+                aria-label={`${axis.label}: ${axis.display}`}
               >
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isActive ? 11 : 7.5}
-                  fill="rgba(255, 42, 68, 0.26)"
+                  r={isActive ? 12 : 7.5}
+                  fill="rgba(255, 42, 68, 0.28)"
                   filter="url(#vertexGlow)"
                 />
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isActive ? 5.2 : 4.2}
+                  r={isActive ? 5.6 : 4.2}
                   fill="#FF2A44"
                   stroke="#FFFFFF"
                   strokeWidth="1.6"
@@ -231,7 +261,7 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r="16"
+                  r="18"
                   fill="transparent"
                   style={{ cursor: 'pointer' }}
                 />
@@ -281,6 +311,47 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
             );
           })}
         </svg>
+
+        {/* Rich Dark Glass Formula Breakdown Tooltip */}
+        {hoveredAxis && (
+          <div
+            className={`skill-radar-tooltip pos-${hoveredAxis.tooltipPos}`}
+            role="tooltip"
+          >
+            <div className="srt-head">
+              <div>
+                <div className="srt-title display-font">{hoveredAxis.label}</div>
+                <div className="srt-sub">{hoveredAxis.subtitle}</div>
+              </div>
+              <span
+                className="srt-score display-font tabular"
+                style={{ color: getToneColor(hoveredAxis.raw) }}
+              >
+                {hoveredAxis.display}
+              </span>
+            </div>
+
+            {hoveredAxis.items.length > 0 ? (
+              <div className="srt-list">
+                {hoveredAxis.items.map((item) => (
+                  <div key={item.label} className="srt-row">
+                    <span className="srt-label">{item.label}</span>
+                    <strong
+                      className="srt-val mono tabular"
+                      style={{ color: getMetricToneColor(item.tone) }}
+                    >
+                      {item.value}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="srt-empty">
+                Оцінка: <strong>{hoveredAxis.display}</strong> / 100
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

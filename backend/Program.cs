@@ -1,9 +1,14 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Security.Cryptography;
+using CS2DemoPulse.Api.Models;
 using CS2DemoPulse.Api.Services;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
+using SharpCompress.Compressors;
+using SharpCompress.Compressors.BZip2;
+using ZstdSharp;
 #if WINDOWS_TRAY
 using System.Drawing;
 using WinForms = System.Windows.Forms;
@@ -14,8 +19,16 @@ namespace CS2DemoPulse.Api;
 internal static class Program
 {
     private const long MaxUploadSizeBytes = 1L * 1024 * 1024 * 1024; // 1 GB
+    private const long MaxDecompressedSizeBytes = 2L * 1024 * 1024 * 1024; // 2 GB safety cap for archives
     private const string DefaultUrl = "http://localhost:5055";
     private const string SingleInstanceMutexName = @"Global\CS2DemoPulse_SingleInstance";
+
+    private enum DemoArchiveKind
+    {
+        RawDem,
+        Zstd,
+        BZip2,
+    }
 
 #if WINDOWS_TRAY
     [STAThread]
@@ -69,6 +82,8 @@ internal static class Program
         });
 
         builder.Services.AddSingleton<DemoParserService>();
+        builder.Services.AddSingleton<DemoSessionCacheService>();
+        builder.Services.AddSingleton<MatchHistoryService>();
 
         builder.Services.AddCors(options =>
         {
@@ -87,6 +102,12 @@ internal static class Program
         });
 
         var app = builder.Build();
+
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            var cache = app.Services.GetService<DemoSessionCacheService>();
+            cache?.Clear();
+        });
 
         app.UseCors("FrontendDev");
 
@@ -165,24 +186,29 @@ internal static class Program
             DemoParserService parserService,
             CancellationToken cancellationToken) =>
         {
-            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName);
+            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName, out var archiveKind);
             if (validationError is not null)
             {
                 return validationError;
             }
 
-            var tempFilePath = Path.GetTempFileName();
+            string? archiveTempPath = null;
+            string? demTempPath = null;
             try
             {
-                await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
+                (demTempPath, archiveTempPath, _) = await PrepareDemoFileAsync(demoFile!, archiveKind, cancellationToken);
 
                 var result = await parserService.GetPlayersAsync(
-                    tempFilePath,
+                    demTempPath,
                     cancellationToken,
                     displayFileName: originalFileName,
                     validateExtension: false);
 
                 return Results.Ok(result);
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
             }
             catch (ArgumentException ex)
             {
@@ -195,13 +221,14 @@ internal static class Program
             catch (Exception ex)
             {
                 return Results.Problem(
-                    title: "Не вдалося зчитати список гравців із .dem файлу.",
+                    title: "Не вдалося зчитати список гравців із демо-файлу.",
                     detail: ex.Message,
                     statusCode: StatusCodes.Status500InternalServerError);
             }
             finally
             {
-                SafeDeleteTempFile(tempFilePath);
+                SafeDeleteTempFile(archiveTempPath);
+                SafeDeleteTempFile(demTempPath);
             }
         })
         .WithMetadata(new RequestSizeLimitAttribute(MaxUploadSizeBytes))
@@ -211,9 +238,11 @@ internal static class Program
             [FromForm] IFormFile? demoFile,
             [FromForm] string? steamId,
             DemoParserService parserService,
+            DemoSessionCacheService sessionCache,
+            MatchHistoryService historyService,
             CancellationToken cancellationToken) =>
         {
-            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName);
+            var validationError = ValidateUploadedDemo(demoFile, MaxUploadSizeBytes, out var originalFileName, out var archiveKind);
             if (validationError is not null)
             {
                 return validationError;
@@ -228,23 +257,48 @@ internal static class Program
                 });
             }
 
-            var tempFilePath = Path.GetTempFileName();
+            string? archiveTempPath = null;
+            string? demTempPath = null;
+            var keepDemInSessionCache = false;
             try
             {
-                await SaveTempFileAsync(demoFile!, tempFilePath, cancellationToken);
+                string sha256;
+                (demTempPath, archiveTempPath, sha256) = await PrepareDemoFileAsync(demoFile!, archiveKind, cancellationToken);
+
+                // Delete compressed archive as soon as extraction finishes
+                SafeDeleteTempFile(archiveTempPath);
+                archiveTempPath = null;
 
                 var result = await parserService.AnalyzeAsync(
-                    tempFilePath,
+                    demTempPath,
                     targetSteamId,
                     cancellationToken,
                     displayFileName: originalFileName,
                     validateExtension: false);
+
+                // Cache extracted .dem for instant player switching in Scoreboard without re-uploading
+                result.SessionId = sessionCache.StoreSession(demTempPath, originalFileName, sha256);
+                keepDemInSessionCache = true;
+
+                // Record lightweight match summary into local progress history
+                try
+                {
+                    await historyService.RecordAnalysisAsync(result, sha256, originalFileName, cancellationToken);
+                }
+                catch
+                {
+                    // Do not fail demo analysis if local history storage is temporarily unavailable
+                }
 
                 return Results.Ok(result);
             }
             catch (KeyNotFoundException ex)
             {
                 return Results.NotFound(new { error = ex.Message });
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
             }
             catch (ArgumentException ex)
             {
@@ -257,17 +311,94 @@ internal static class Program
             catch (Exception ex)
             {
                 return Results.Problem(
-                    title: "Не вдалося розпарсити .dem файл.",
+                    title: "Не вдалося розпарсити демо-файл.",
                     detail: ex.Message,
                     statusCode: StatusCodes.Status500InternalServerError);
             }
             finally
             {
-                SafeDeleteTempFile(tempFilePath);
+                SafeDeleteTempFile(archiveTempPath);
+                if (!keepDemInSessionCache)
+                {
+                    SafeDeleteTempFile(demTempPath);
+                }
             }
         })
         .WithMetadata(new RequestSizeLimitAttribute(MaxUploadSizeBytes))
         .DisableAntiforgery();
+
+        app.MapPost("/api/demo/switch-player", async (
+            [FromBody] SwitchPlayerRequest? request,
+            DemoParserService parserService,
+            DemoSessionCacheService sessionCache,
+            CancellationToken cancellationToken) =>
+        {
+            if (request is null || string.IsNullOrWhiteSpace(request.SessionId))
+            {
+                return Results.BadRequest(new { error = "Відсутній ідентифікатор сесії демки." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.SteamId)
+                || !ulong.TryParse(request.SteamId.Trim(), out var targetSteamId))
+            {
+                return Results.BadRequest(new { error = "Некоректний SteamID64 гравця." });
+            }
+
+            if (!sessionCache.TryGetSession(request.SessionId.Trim(), out var session) || session is null)
+            {
+                return Results.NotFound(new
+                {
+                    error = "Кеш цієї демки вже очищено або сервер було перезапущено. Завантажте файл повторно."
+                });
+            }
+
+            try
+            {
+                var result = await parserService.AnalyzeAsync(
+                    session.DemFilePath,
+                    targetSteamId,
+                    cancellationToken,
+                    displayFileName: session.DisplayFileName,
+                    validateExtension: false);
+
+                result.SessionId = session.SessionId;
+                return Results.Ok(result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(
+                    title: "Не вдалося перемкнути аналіз на обраного гравця.",
+                    detail: ex.Message,
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+        });
+
+        app.MapGet("/api/history", async (
+            MatchHistoryService historyService,
+            CancellationToken cancellationToken) =>
+        {
+            var entries = await historyService.GetAllAsync(cancellationToken);
+            return Results.Ok(entries);
+        });
+
+        app.MapDelete("/api/history/{id}", async (
+            string id,
+            MatchHistoryService historyService,
+            CancellationToken cancellationToken) =>
+        {
+            var deleted = await historyService.DeleteAsync(id, cancellationToken);
+            return deleted
+                ? Results.Ok(new { deleted = true, id })
+                : Results.NotFound(new { error = "Запис історії не знайдено." });
+        });
 
         if (hasPhysicalWwwroot)
         {
@@ -394,13 +525,18 @@ internal static class Program
         }
     }
 
-    private static IResult? ValidateUploadedDemo(IFormFile? demoFile, long maxBytes, out string originalFileName)
+    private static IResult? ValidateUploadedDemo(
+        IFormFile? demoFile,
+        long maxBytes,
+        out string originalFileName,
+        out DemoArchiveKind archiveKind)
     {
         originalFileName = string.Empty;
+        archiveKind = DemoArchiveKind.RawDem;
 
         if (demoFile is null || demoFile.Length == 0)
         {
-            return Results.BadRequest(new { error = "Оберіть .dem файл для аналізу." });
+            return Results.BadRequest(new { error = "Оберіть файл .dem, .dem.zst або .dem.bz2 для аналізу." });
         }
 
         if (demoFile.Length > maxBytes)
@@ -409,13 +545,125 @@ internal static class Program
         }
 
         originalFileName = Path.GetFileName(demoFile.FileName);
-        if (string.IsNullOrWhiteSpace(originalFileName)
-            || !originalFileName.EndsWith(".dem", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(originalFileName))
         {
-            return Results.BadRequest(new { error = "Підтримуються лише файли з розширенням .dem." });
+            return Results.BadRequest(new { error = "Підтримуються файли .dem, .dem.zst (FACEIT) та .dem.bz2 (Valve)." });
         }
 
-        return null;
+        if (originalFileName.EndsWith(".dem.zst", StringComparison.OrdinalIgnoreCase))
+        {
+            archiveKind = DemoArchiveKind.Zstd;
+            return null;
+        }
+
+        if (originalFileName.EndsWith(".dem.bz2", StringComparison.OrdinalIgnoreCase))
+        {
+            archiveKind = DemoArchiveKind.BZip2;
+            return null;
+        }
+
+        if (originalFileName.EndsWith(".dem", StringComparison.OrdinalIgnoreCase))
+        {
+            archiveKind = DemoArchiveKind.RawDem;
+            return null;
+        }
+
+        return Results.BadRequest(new { error = "Підтримуються лише файли .dem, .dem.zst (FACEIT) та .dem.bz2 (Valve)." });
+    }
+
+    private static async Task<(string DemPath, string? ArchivePath, string Sha256Hex)> PrepareDemoFileAsync(
+        IFormFile demoFile,
+        DemoArchiveKind archiveKind,
+        CancellationToken cancellationToken)
+    {
+        var tempDir = Path.GetTempPath();
+        var demPath = Path.Combine(tempDir, $"cs2dp_{Guid.NewGuid():N}.dem");
+
+        if (archiveKind == DemoArchiveKind.RawDem)
+        {
+            await using var uploadStream = demoFile.OpenReadStream();
+            var hash = await CopyWithHashAndLimitAsync(uploadStream, demPath, MaxDecompressedSizeBytes, cancellationToken);
+            return (demPath, null, hash);
+        }
+
+        var archiveExt = archiveKind == DemoArchiveKind.Zstd ? ".zst" : ".bz2";
+        var archivePath = Path.Combine(tempDir, $"cs2dp_{Guid.NewGuid():N}{archiveExt}");
+        try
+        {
+            await SaveTempFileAsync(demoFile, archivePath, cancellationToken);
+
+            await using var archiveFs = new FileStream(
+                archivePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 1024 * 64,
+                useAsync: true);
+
+            string sha256;
+            if (archiveKind == DemoArchiveKind.Zstd)
+            {
+                await using var zstdStream = new DecompressionStream(archiveFs);
+                sha256 = await CopyWithHashAndLimitAsync(zstdStream, demPath, MaxDecompressedSizeBytes, cancellationToken);
+            }
+            else
+            {
+                await using var bz2Stream = await BZip2Stream.CreateAsync(
+                    archiveFs,
+                    CompressionMode.Decompress,
+                    decompressConcatenated: true,
+                    leaveOpen: false,
+                    cancellationToken: cancellationToken);
+                sha256 = await CopyWithHashAndLimitAsync(bz2Stream, demPath, MaxDecompressedSizeBytes, cancellationToken);
+            }
+
+            return (demPath, archivePath, sha256);
+        }
+        catch
+        {
+            SafeDeleteTempFile(archivePath);
+            SafeDeleteTempFile(demPath);
+            throw;
+        }
+    }
+
+    private static async Task<string> CopyWithHashAndLimitAsync(
+        Stream source,
+        string destinationPath,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using var outStream = new FileStream(
+            destinationPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 1024 * 64,
+            useAsync: true);
+
+        var buffer = new byte[1024 * 64];
+        long totalWritten = 0;
+        int bytesRead;
+        while ((bytesRead = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)) > 0)
+        {
+            totalWritten += bytesRead;
+            if (totalWritten > maxBytes)
+            {
+                throw new InvalidDataException("Розпакований .dem файл перевищує безпечний ліміт 2 ГБ.");
+            }
+
+            hasher.AppendData(buffer, 0, bytesRead);
+            await outStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
+        }
+
+        if (totalWritten == 0)
+        {
+            throw new InvalidDataException("Файл архіву порожній або пошкоджений.");
+        }
+
+        await outStream.FlushAsync(cancellationToken);
+        return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
     }
 
     private static async Task SaveTempFileAsync(IFormFile demoFile, string tempFilePath, CancellationToken cancellationToken)
@@ -430,8 +678,13 @@ internal static class Program
         await demoFile.CopyToAsync(tempStream, cancellationToken);
     }
 
-    private static void SafeDeleteTempFile(string tempFilePath)
+    private static void SafeDeleteTempFile(string? tempFilePath)
     {
+        if (string.IsNullOrWhiteSpace(tempFilePath))
+        {
+            return;
+        }
+
         try
         {
             if (File.Exists(tempFilePath))

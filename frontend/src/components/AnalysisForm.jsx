@@ -4,6 +4,18 @@ import { fetchDemoPlayers } from '../api/demoApi.js';
 const STEAM_ID_STORAGE_KEY = 'cs2demopulse_steam_id';
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
 
+function isSupportedDemoFile(fileName) {
+  const lower = (fileName || '').toLowerCase();
+  return lower.endsWith('.dem') || lower.endsWith('.dem.zst') || lower.endsWith('.dem.bz2');
+}
+
+function getDemoFileBadge(fileName) {
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.dem.zst')) return '.ZST';
+  if (lower.endsWith('.dem.bz2')) return '.BZ2';
+  return '.DEM';
+}
+
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '0 МБ';
   const mb = bytes / (1024 * 1024);
@@ -97,8 +109,8 @@ export default function AnalysisForm({
     setValidationError('');
     if (!file) return;
 
-    if (!file.name.toLowerCase().endsWith('.dem')) {
-      setValidationError('Підтримуються лише демо-файли CS2 з розширенням .dem.');
+    if (!isSupportedDemoFile(file.name)) {
+      setValidationError('Підтримуються файли .dem, .dem.zst (FACEIT) та .dem.bz2 (Valve).');
       return;
     }
 
@@ -190,7 +202,7 @@ export default function AnalysisForm({
     const cleanSteamId = steamId.trim();
 
     if (!selectedFile) {
-      setValidationError('Перетягніть або оберіть .dem файл для аналізу.');
+      setValidationError('Перетягніть або оберіть файл .dem, .dem.zst або .dem.bz2 для аналізу.');
       return;
     }
 
@@ -229,7 +241,7 @@ export default function AnalysisForm({
         <div>
           <h2 className="panel-title">Аналіз демки CS2</h2>
           <p className="panel-subtitle">
-            Перетягніть .dem файл (до 1 ГБ) — список гравців підвантажиться автоматично, достатньо клікнути по своєму ніку.
+            Перетягніть `.dem`, `.dem.zst` (FACEIT) або `.dem.bz2` (Valve) файл (до 1 ГБ) — розпакування та список гравців підвантажаться автоматично.
           </p>
         </div>
         <button
@@ -245,12 +257,12 @@ export default function AnalysisForm({
       <form className="analysis-form" onSubmit={handleSubmit}>
         <div className="form-grid upload-grid">
           <div className="field">
-            <span className="field-label">Демо-файл Counter-Strike 2 (.dem)</span>
+            <span className="field-label">Демо-файл Counter-Strike 2 (.dem / .dem.zst / .dem.bz2)</span>
 
             <input
               ref={fileInputRef}
               type="file"
-              accept=".dem"
+              accept=".dem,.zst,.bz2"
               className="sr-only"
               onChange={handleFileInputChange}
               disabled={isLoading}
@@ -276,7 +288,7 @@ export default function AnalysisForm({
             >
               {selectedFile ? (
                 <div className="dropzone-file">
-                  <div className="file-badge mono">.DEM</div>
+                  <div className="file-badge mono">{getDemoFileBadge(selectedFile.name)}</div>
                   <div className="file-meta">
                     <span className="file-name mono" title={selectedFile.name}>
                       {selectedFile.name}
@@ -303,10 +315,12 @@ export default function AnalysisForm({
                     ⬆
                   </div>
                   <div className="dropzone-text">
-                    <strong>Перетягніть .dem файл сюди</strong> або{' '}
+                    <strong>Перетягніть .dem / .dem.zst / .dem.bz2 сюди</strong> або{' '}
                     <span className="dropzone-link">оберіть на диску</span>
                   </div>
-                  <div className="dropzone-hint mono">Формат .dem · до 1 ГБ</div>
+                  <div className="dropzone-hint mono">
+                    .dem · .dem.zst (FACEIT) · .dem.bz2 (Valve) · до 1 ГБ
+                  </div>
                 </div>
               )}
             </div>

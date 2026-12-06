@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { MAP_RADAR_CONFIG } from './RadarMap.jsx';
+import { exportMatchCardPng } from '../utils/matchCardExporter.js';
 
 function normalizeMapKey(mapName) {
   if (!mapName) return '';
@@ -7,7 +8,22 @@ function normalizeMapKey(mapName) {
 }
 
 export default function MatchHeroBanner({ data, isMockMode }) {
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportDone, setExportDone] = useState(false);
+
   if (!data) return null;
+
+  const handleSharePng = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      await exportMatchCardPng(data);
+      setExportDone(true);
+      setTimeout(() => setExportDone(false), 2400);
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const {
     summary = {},
@@ -109,6 +125,22 @@ export default function MatchHeroBanner({ data, isMockMode }) {
             <span className="hero-map-title display-font">{mapLabel}</span>
             {mapKey && <span className="hero-map-code mono">{mapKey}</span>}
           </div>
+          <button
+            type="button"
+            className={`hero-share-btn display-font ${exportDone ? 'is-done' : ''}`}
+            onClick={handleSharePng}
+            disabled={isExporting}
+            title="Зберегти кіберспортивну картку матчу (1200×630 PNG)"
+          >
+            <span aria-hidden="true">{exportDone ? '✓' : '⬇'}</span>
+            <span>
+              {isExporting
+                ? 'Генерація PNG...'
+                : exportDone
+                  ? 'Картку збережено!'
+                  : 'Поділитися (PNG)'}
+            </span>
+          </button>
         </div>
 
         {/* Right: 3 Key Player Metrics (K/D, ADR, KAST%) */}

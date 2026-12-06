@@ -7,6 +7,18 @@ namespace CS2DemoPulse.Api.Services;
 public sealed class DemoParserService
 {
     private const double EarlyDeathThresholdSeconds = 25.0;
+    private const double DryEarlyTeammateRadiusUnits = 700.0;
+    private const double DryEarlyUtilityRadiusUnits = 900.0;
+    private const double DryEarlyUtilityWindowSeconds = 5.0;
+    private const double DryEarlyTradeWindowSeconds = 4.5;
+    private const double OverpeekStandStillMaxDistUnits = 65.0;
+    private const double OverpeekStandStillMaxSpeed = 70.0;
+    private const double OverpeekActivePushMinDistUnits = 85.0;
+    private const double OverpeekTowardKillerMinDot = 0.15;
+    private const double OverpeekRepeekMinPauseSeconds = 0.8;
+    private const double OverpeekRepeekMinSpeed = 135.0;
+    private const int PrematureReloadMinClip1 = 6;
+    private const float MinFlashMistakeBlindSeconds = 1.0f;
     private const double TradeWindowSeconds = 4.0;
     private const double UntradedTeammateWindowSeconds = 4.5;
     private const double TeammateNearbyDistanceUnits = 750.0;
@@ -413,6 +425,7 @@ public sealed class DemoParserService
         var clutchDetails = new List<ClutchAttemptInfo>();
 
         var weaponAccumulator = new Dictionary<string, WeaponAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var scoreboardBySteamId = new Dictionary<ulong, ScoreboardAccumulator>();
         var completedRounds = new List<RoundAccumulator>();
         var radarEvents = new List<RadarEvent>();
         var blindUntilBySteamId = new Dictionary<ulong, float>();
@@ -449,6 +462,46 @@ public sealed class DemoParserService
             return acc;
         }
 
+        ScoreboardAccumulator? TrackScoreboardPlayer(CCSPlayerController? ctrl)
+        {
+            if (ctrl is null || ctrl.SteamID < MinValidSteamId64)
+            {
+                return null;
+            }
+
+            var nm = ctrl.PlayerName;
+            if (!string.IsNullOrWhiteSpace(nm)
+                && (nm.Equals("GOTV", StringComparison.OrdinalIgnoreCase)
+                    || nm.Equals("SourceTV", StringComparison.OrdinalIgnoreCase)
+                    || nm.Equals("CSTV", StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            if (!scoreboardBySteamId.TryGetValue(ctrl.SteamID, out var acc))
+            {
+                acc = new ScoreboardAccumulator(ctrl.SteamID)
+                {
+                    Name = string.IsNullOrWhiteSpace(nm) ? ctrl.SteamID.ToString() : nm,
+                    LastTeam = ctrl.CSTeamNum,
+                };
+                scoreboardBySteamId[ctrl.SteamID] = acc;
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(nm))
+                {
+                    acc.Name = nm;
+                }
+                if (ctrl.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    acc.LastTeam = ctrl.CSTeamNum;
+                }
+            }
+
+            return acc;
+        }
+
         void SampleTargetLookBuffer()
         {
             var tick = demo.CurrentDemoTick.Value;
@@ -467,6 +520,18 @@ public sealed class DemoParserService
             while (targetLookHistory.Count > 0 && (now - targetLookHistory.Peek().GameTime) > 0.40f)
             {
                 targetLookHistory.Dequeue();
+            }
+
+            if (currentRound is not null && !currentRound.HasEnded && !currentRound.Finalized)
+            {
+                var vel = pawn.Velocity;
+                var speed = MathF.Sqrt(vel.X * vel.X + vel.Y * vel.Y);
+                currentRound.TargetPositionHistory.Add((now, o.X, o.Y, speed));
+                while (currentRound.TargetPositionHistory.Count > 0
+                    && (now - currentRound.TargetPositionHistory[0].GameTime) > 3.8f)
+                {
+                    currentRound.TargetPositionHistory.RemoveAt(0);
+                }
             }
         }
 
@@ -514,6 +579,7 @@ public sealed class DemoParserService
             clutchDetails.Clear();
 
             weaponAccumulator.Clear();
+            scoreboardBySteamId.Clear();
             completedRounds.Clear();
             radarEvents.Clear();
             blindUntilBySteamId.Clear();
@@ -1007,6 +1073,9 @@ public sealed class DemoParserService
                 if (controller.SteamID < MinValidSteamId64) continue;
                 if (controller.CSTeamNum is not (CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)) continue;
 
+                TrackScoreboardPlayer(controller);
+                round.RoundPlayerSides[controller.SteamID] = controller.CSTeamNum;
+
                 var pawn = controller.PlayerPawn;
                 if (pawn is null) continue;
                 anyPlayerSeen = true;
@@ -1157,6 +1226,71 @@ public sealed class DemoParserService
                 }
                 g.StartSeconds = g.DetonateTimeSeconds;
                 g.EndSeconds = g.EndTimeSeconds;
+            }
+
+            // Resolve any pending solo dry early death (only counted if NOT traded within 4.5s)
+            if (currentRound.PendingDryEarlyDeath is { } pendingDry)
+            {
+                dryEarlyDeathCount++;
+                var dryId = $"dry-early-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}";
+                var dryTitle = $"Соло суха рання смерть на {pendingDry.DeathSeconds:F1}с";
+                var dryDesc = $"Загинув до 25-ї секунди без тіммейта поруч (≤ 700u), без утілки за останні 5с і без розміну протягом 4.5с (вбив {pendingDry.KillerName} з {pendingDry.DisplayWeapon}).";
+                personalMistakes.Add(new AnalysisIncident
+                {
+                    Id = dryId,
+                    Category = "DryEarlyDeath",
+                    Severity = "high",
+                    RoundNumber = currentRound.RoundNumber,
+                    TimeSeconds = pendingDry.DeathSeconds,
+                    Title = dryTitle,
+                    Description = dryDesc,
+                });
+                if (pendingDry.X.HasValue || pendingDry.Y.HasValue)
+                {
+                    deepMistakeIncidents.Add(new DeepMistakeIncident
+                    {
+                        Id = dryId,
+                        RoundNumber = currentRound.RoundNumber,
+                        TimeSeconds = pendingDry.DeathSeconds,
+                        Category = "DryEarlyDeath",
+                        Severity = "high",
+                        Title = dryTitle,
+                        Details = dryDesc,
+                        X = pendingDry.X,
+                        Y = pendingDry.Y,
+                    });
+                }
+                currentRound.PendingDryEarlyDeath = null;
+            }
+
+            // Capture any active players missed at round start and finalize per-round Scoreboard / KAST
+            foreach (var p in demo.Players)
+            {
+                if (p.SteamID < MinValidSteamId64) continue;
+                if (p.CSTeamNum is not (CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)) continue;
+                TrackScoreboardPlayer(p);
+                currentRound.RoundPlayerSides.TryAdd(p.SteamID, p.CSTeamNum);
+            }
+
+            foreach (var (sid, sideInRound) in currentRound.RoundPlayerSides)
+            {
+                if (!scoreboardBySteamId.TryGetValue(sid, out var sb)) continue;
+                sb.RoundsPlayed++;
+                sb.LastTeam = sideInRound;
+                if (currentRound.PlayerSide is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    if (sideInRound == currentRound.PlayerSide) sb.SameTeamRounds++;
+                    else sb.OppTeamRounds++;
+                }
+
+                var hasK = currentRound.RoundKillsBy.Contains(sid);
+                var hasA = currentRound.RoundAssistsBy.Contains(sid);
+                var survived = !currentRound.RoundDied.Contains(sid);
+                var traded = currentRound.RoundTraded.Contains(sid);
+                if (hasK || hasA || survived || traded)
+                {
+                    sb.KastRounds++;
+                }
             }
 
             // Resolve any pending untraded death near teammate
@@ -1709,12 +1843,27 @@ public sealed class DemoParserService
                 return;
             }
 
-            if (e.Player.SteamID == targetSteamId && currentRound is not null)
+            var isCoverNade = e.Weapon.Contains("flash", StringComparison.OrdinalIgnoreCase)
+                || e.Weapon.Contains("smoke", StringComparison.OrdinalIgnoreCase)
+                || e.Weapon.Contains("molotov", StringComparison.OrdinalIgnoreCase)
+                || e.Weapon.Contains("incgrenade", StringComparison.OrdinalIgnoreCase);
+
+            if (currentRound is not null && isCoverNade)
             {
-                if (e.Weapon.Contains("flash", StringComparison.OrdinalIgnoreCase)
-                    || e.Weapon.Contains("smoke", StringComparison.OrdinalIgnoreCase))
+                if (e.Player.SteamID == targetSteamId)
                 {
                     currentRound.TargetUsedCoverUtility = true;
+                }
+
+                var throwerOrigin = e.PlayerPawn?.Origin ?? e.Player.PlayerPawn?.Origin;
+                if (throwerOrigin is not null
+                    && e.Player.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    currentRound.TeamUtilityEvents.Add((
+                        GetSecondsSinceFreezeEnd(currentRound),
+                        e.Player.CSTeamNum,
+                        throwerOrigin.Value.X,
+                        throwerOrigin.Value.Y));
                 }
             }
 
@@ -1760,6 +1909,11 @@ public sealed class DemoParserService
 
             var tracked = MatchProjectileForDetonation(currentRound, e.Entityid, "Smoke", throwerId, e.X, e.Y, seconds);
             AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
+
+            if (thrower is not null && thrower.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+            {
+                currentRound.TeamUtilityEvents.Add((seconds, thrower.CSTeamNum, e.X, e.Y));
+            }
 
             currentRound.Grenades.Add(grenade);
             currentRound.SmokesByEntityId[e.Entityid] = grenade;
@@ -1846,6 +2000,16 @@ public sealed class DemoParserService
             var tracked = MatchProjectileForDetonation(currentRound, 0, "Molotov", throwerId, e.X, e.Y, seconds);
             AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
 
+            var mollySide = throwerTeam == "CT"
+                ? CSTeamNumber.CounterTerrorist
+                : throwerTeam == "T"
+                    ? CSTeamNumber.Terrorist
+                    : CSTeamNumber.Unassigned;
+            if (mollySide is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+            {
+                currentRound.TeamUtilityEvents.Add((seconds, mollySide, e.X, e.Y));
+            }
+
             currentRound.Grenades.Add(grenade);
             currentRound.InfernosByEntityId[e.Entityid] = grenade;
         };
@@ -1911,6 +2075,11 @@ public sealed class DemoParserService
 
             var tracked = MatchProjectileForDetonation(currentRound, e.Entityid, "Flash", throwerId, e.X, e.Y, seconds);
             AttachTrajectoryToGrenade(grenade, tracked, seconds, e.X, e.Y);
+
+            if (thrower is not null && thrower.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+            {
+                currentRound.TeamUtilityEvents.Add((seconds, thrower.CSTeamNum, e.X, e.Y));
+            }
 
             currentRound.Grenades.Add(grenade);
             currentRound.FlashesByEntityId[e.Entityid] = grenade;
@@ -1984,8 +2153,12 @@ public sealed class DemoParserService
                 });
             }
 
-            // Track self-flash and team-flash on target player
-            if (victim.SteamID == targetSteamId && attacker is not null)
+            // Track self-flash and team-flash on target player (strictly live round & exclude micro-blinds < 1.0s)
+            var isLiveRoundForBlind = currentRound is null || (!currentRound.HasEnded && !currentRound.Finalized);
+            if (isLiveRoundForBlind
+                && victim.SteamID == targetSteamId
+                && attacker is not null
+                && e.BlindDuration >= MinFlashMistakeBlindSeconds)
             {
                 var flashSec = currentRound is not null ? Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1) : 0.0;
                 if (attacker.SteamID == targetSteamId && e.BlindDuration >= 1.2f)
@@ -2128,10 +2301,11 @@ public sealed class DemoParserService
                 return;
             }
 
-            // Friendly fire received by target player
+            // Friendly fire received by target player (ignore post-round fun/save damage)
             if (attacker.SteamID != victim.SteamID && attacker.CSTeamNum == victim.CSTeamNum)
             {
-                if (victim.SteamID == targetSteamId)
+                var isPostRoundHurt = currentRound is not null && (currentRound.HasEnded || currentRound.Finalized);
+                if (!isPostRoundHurt && victim.SteamID == targetSteamId)
                 {
                     teamDamageReceived += dmg;
                     if (dmg >= 25 && currentRound is not null)
@@ -2157,6 +2331,22 @@ public sealed class DemoParserService
             }
 
             currentRound ??= StartNewRound();
+
+            // Accumulate enemy damage for all-10-player scoreboard
+            var hurtAttackerSb = TrackScoreboardPlayer(attacker);
+            if (hurtAttackerSb is not null)
+            {
+                hurtAttackerSb.TotalDamage += dmg;
+                if (attacker.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    currentRound.RoundPlayerSides.TryAdd(attacker.SteamID, attacker.CSTeamNum);
+                }
+            }
+            if (victim.SteamID >= MinValidSteamId64 && victim.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+            {
+                TrackScoreboardPlayer(victim);
+                currentRound.RoundPlayerSides.TryAdd(victim.SteamID, victim.CSTeamNum);
+            }
 
             var isHe = e.Weapon.Equals("hegrenade", StringComparison.OrdinalIgnoreCase);
             var isMolotov = e.Weapon.Equals("inferno", StringComparison.OrdinalIgnoreCase)
@@ -2351,6 +2541,78 @@ public sealed class DemoParserService
                 currentRound.RecentDeaths.Add((seconds, victim!.SteamID, victim.CSTeamNum, attacker!.SteamID));
             }
 
+            var isPostRound = currentRound.HasEnded || currentRound.Finalized;
+
+            // Accumulate all-10-player scoreboard K/D/A & per-round KAST
+            if (isEnemyKill)
+            {
+                var attSb = TrackScoreboardPlayer(attacker);
+                if (attSb is not null)
+                {
+                    attSb.Kills++;
+                    if (e.Headshot) attSb.Headshots++;
+                    currentRound.RoundKillsBy.Add(attacker!.SteamID);
+                    if (attacker.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                    {
+                        currentRound.RoundPlayerSides.TryAdd(attacker.SteamID, attacker.CSTeamNum);
+                    }
+                }
+
+                var vicSb = TrackScoreboardPlayer(victim);
+                if (vicSb is not null)
+                {
+                    vicSb.Deaths++;
+                    currentRound.RoundDied.Add(victim!.SteamID);
+                    currentRound.RoundDeathsForKast[victim.SteamID] = (seconds, attacker!.SteamID, victim.CSTeamNum);
+                    if (victim.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                    {
+                        currentRound.RoundPlayerSides.TryAdd(victim.SteamID, victim.CSTeamNum);
+                    }
+                }
+
+                // Resolve KAST trades for all 10 players (teammate kills the enemy who killed them within 5.0s)
+                foreach (var (deadId, deathInfo) in currentRound.RoundDeathsForKast)
+                {
+                    if (deathInfo.KillerSteamId == victim!.SteamID
+                        && deathInfo.VictimTeam == attacker!.CSTeamNum
+                        && (seconds - deathInfo.DeathSeconds) <= 5.0)
+                    {
+                        currentRound.RoundTraded.Add(deadId);
+                    }
+                }
+            }
+            else if (victim is not null && victim.SteamID >= MinValidSteamId64)
+            {
+                var vicSb = TrackScoreboardPlayer(victim);
+                if (vicSb is not null)
+                {
+                    vicSb.Deaths++;
+                    currentRound.RoundDied.Add(victim.SteamID);
+                    if (victim.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                    {
+                        currentRound.RoundPlayerSides.TryAdd(victim.SteamID, victim.CSTeamNum);
+                    }
+                }
+            }
+
+            if (assister is not null
+                && victim is not null
+                && assister.SteamID != victim.SteamID
+                && assister.CSTeamNum != victim.CSTeamNum
+                && assister.SteamID >= MinValidSteamId64)
+            {
+                var asstSb = TrackScoreboardPlayer(assister);
+                if (asstSb is not null)
+                {
+                    asstSb.Assists++;
+                    currentRound.RoundAssistsBy.Add(assister.SteamID);
+                    if (assister.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                    {
+                        currentRound.RoundPlayerSides.TryAdd(assister.SteamID, assister.CSTeamNum);
+                    }
+                }
+            }
+
             if (victim is not null)
             {
                 // Resolve pending trade check if a teammate killed target's killer within 4.5s
@@ -2361,6 +2623,16 @@ public sealed class DemoParserService
                     && (seconds - pending.DeathSeconds) <= UntradedTeammateWindowSeconds)
                 {
                     currentRound.PendingUntradedDeath = null;
+                }
+
+                // Resolve pending solo dry early death if traded by a teammate within 4.5s
+                if (currentRound.PendingDryEarlyDeath is { } pendingDry
+                    && attacker is not null
+                    && victim.SteamID == pendingDry.KillerSteamId
+                    && attacker.CSTeamNum == currentRound.PlayerSide
+                    && (seconds - pendingDry.DeathSeconds) <= DryEarlyTradeWindowSeconds)
+                {
+                    currentRound.PendingDryEarlyDeath = null;
                 }
 
                 // KAST 'T' (Traded within 5.0s after target player's death)
@@ -2495,7 +2767,14 @@ public sealed class DemoParserService
                     if (p.CSTeamNum == attacker.CSTeamNum) aliveTeamNow++;
                     else if (p.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist) aliveEnemyNow++;
                 }
-                currentRound.LastTargetKill = (seconds, victim!.PlayerName ?? "ворога", aliveTeamNow, aliveEnemyNow);
+                currentRound.LastTargetKill = (
+                    seconds,
+                    demo.CurrentGameTime.Value,
+                    victim!.PlayerName ?? "ворога",
+                    aliveTeamNow,
+                    aliveEnemyNow,
+                    attackerOrigin?.X,
+                    attackerOrigin?.Y);
 
                 if (e.Headshot)
                 {
@@ -2644,7 +2923,7 @@ public sealed class DemoParserService
                 totalDeaths++;
                 currentRound.Died = true;
                 currentRound.DeathSeconds = seconds;
-                var isEarlyDeath = seconds < EarlyDeathThresholdSeconds;
+                var isEarlyDeath = !isPostRound && seconds < EarlyDeathThresholdSeconds;
                 currentRound.IsEarlyDeath = isEarlyDeath;
 
                 if (isOpeningKillEvent)
@@ -2692,8 +2971,9 @@ public sealed class DemoParserService
                         bucket.Deaths++;
                     }
 
-                    // Post-Plant & Doomed Retake evaluation (only after C4 planted)
-                    if (currentRound.BombState.PlantTimeSeconds is { } plantSec
+                    // Post-Plant & Doomed Retake evaluation (only after C4 planted and before RoundEnd)
+                    if (!isPostRound
+                        && currentRound.BombState.PlantTimeSeconds is { } plantSec
                         && seconds >= plantSec
                         && currentRound.BombState.DefusedTimeSeconds is null
                         && currentRound.BombState.ExplodeTimeSeconds is null)
@@ -2747,368 +3027,510 @@ public sealed class DemoParserService
                     }
                 }
 
-                if (victimPawn is not null)
+                // STRICT RULE: Zero personal/team/deep mistakes after RoundEnd (post-round save/fun kills)
+                if (!isPostRound)
                 {
-                    var activeWep = victimPawn.ActiveWeapon;
-                    if (activeWep is not null && IsGrenadeWeapon(activeWep))
-                    {
-                        diedWithGrenadeInHand++;
-                        var nadeLabel = NormalizeActiveWeapon(activeWep);
-                        personalMistakes.Add(new AnalysisIncident
-                        {
-                            Id = $"nade-hand-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
-                            Category = "GrenadeInHand",
-                            Severity = "high",
-                            RoundNumber = currentRound.RoundNumber,
-                            TimeSeconds = seconds,
-                            Title = $"Смерть із гранатою в руках ({nadeLabel})",
-                            Description = $"Загинув від {killerName ?? "ворога"}, тримаючи {nadeLabel} замість зброї.",
-                        });
-                    }
-                    else if (activeWep is not null && activeWep.InReload)
-                    {
-                        diedWhileReloading++;
-                        var wepLabel = NormalizeActiveWeapon(activeWep);
-                        personalMistakes.Add(new AnalysisIncident
-                        {
-                            Id = $"reload-death-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
-                            Category = "Reloading",
-                            Severity = "high",
-                            RoundNumber = currentRound.RoundNumber,
-                            TimeSeconds = seconds,
-                            Title = $"Смерть під час перезарядки ({wepLabel})",
-                            Description = $"Загинув від {killerName ?? "ворога"} під час перезарядки {wepLabel}.",
-                        });
-                    }
+                    var vx = victimOrigin is not null ? MathF.Round(victimOrigin.Value.X, 1) : (float?)null;
+                    var vy = victimOrigin is not null ? MathF.Round(victimOrigin.Value.Y, 1) : (float?)null;
 
-                    // Count unused utility left in inventory on death
-                    var unusedCount = 0;
-                    var unusedValue = 0;
-                    var hasCoreUtility = false;
-                    var unusedNames = new List<string>();
-                    foreach (var carried in victimPawn.Weapons)
+                    if (victimPawn is not null)
                     {
-                        var price = GetGrenadePrice(carried);
-                        if (price > 0)
+                        var activeWep = victimPawn.ActiveWeapon;
+                        if (activeWep is not null && IsGrenadeWeapon(activeWep))
                         {
-                            unusedCount++;
-                            unusedValue += price;
-                            var carriedLabel = NormalizeActiveWeapon(carried);
-                            unusedNames.Add(carriedLabel);
-                            if (price >= 200) // Flash ($200), Smoke/HE ($300), Molotov ($400), Incendiary ($500)
+                            diedWithGrenadeInHand++;
+                            var nadeLabel = NormalizeActiveWeapon(activeWep);
+                            personalMistakes.Add(new AnalysisIncident
                             {
-                                hasCoreUtility = true;
+                                Id = $"nade-hand-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
+                                Category = "GrenadeInHand",
+                                Severity = "high",
+                                RoundNumber = currentRound.RoundNumber,
+                                TimeSeconds = seconds,
+                                Title = $"Смерть із гранатою в руках ({nadeLabel})",
+                                Description = $"Загинув від {killerName ?? "ворога"}, тримаючи {nadeLabel} замість зброї.",
+                            });
+                        }
+                        else if (activeWep is not null && activeWep.InReload)
+                        {
+                            // Fair Reload check: do NOT penalize forced reloads with 0-2 bullets; flag premature reload (Clip1 >= 6)
+                            var clip1 = activeWep.Clip1;
+                            if (clip1 >= PrematureReloadMinClip1)
+                            {
+                                diedWhileReloading++;
+                                var wepLabel = NormalizeActiveWeapon(activeWep);
+                                personalMistakes.Add(new AnalysisIncident
+                                {
+                                    Id = $"reload-death-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
+                                    Category = "Reloading",
+                                    Severity = "high",
+                                    RoundNumber = currentRound.RoundNumber,
+                                    TimeSeconds = seconds,
+                                    Title = $"Передчасна перезарядка ({wepLabel}, {clip1} патр.)",
+                                    Description = $"Загинув від {killerName ?? "ворога"} під час перезарядки {wepLabel}, коли в обоймі ще залишалось {clip1} патронів.",
+                                });
+                            }
+                        }
+
+                        // Count unused utility left in inventory on death
+                        var unusedCount = 0;
+                        var unusedValue = 0;
+                        var hasCoreUtility = false;
+                        var unusedNames = new List<string>();
+                        foreach (var carried in victimPawn.Weapons)
+                        {
+                            var price = GetGrenadePrice(carried);
+                            if (price > 0)
+                            {
+                                unusedCount++;
+                                unusedValue += price;
+                                var carriedLabel = NormalizeActiveWeapon(carried);
+                                unusedNames.Add(carriedLabel);
+                                if (price >= 200) // Flash ($200), Smoke/HE ($300), Molotov ($400), Incendiary ($500)
+                                {
+                                    hasCoreUtility = true;
+                                }
+                            }
+                        }
+
+                        if (unusedCount > 0)
+                        {
+                            diedWithUnusedUtilityCount += unusedCount;
+                            unusedUtilityTotalValue += unusedValue;
+
+                            var isEarlyUtilityDeath = seconds < 18.0;
+                            var isLateUtilityDeath = seconds >= 30.0;
+                            var shouldFlagUnusedUtility =
+                                (isLateUtilityDeath && (hasCoreUtility || unusedValue >= 600))
+                                || (!isEarlyUtilityDeath && !isLateUtilityDeath && unusedValue >= 600)
+                                || (isEarlyUtilityDeath && unusedCount >= 3 && unusedValue >= 900);
+
+                            if (shouldFlagUnusedUtility)
+                            {
+                                var utilSeverity = isLateUtilityDeath && (unusedValue >= 600 || unusedCount >= 3)
+                                    ? "high"
+                                    : "medium";
+                                var utilTitle = isLateUtilityDeath
+                                    ? $"Пізня смерть ({seconds:F0}с) із невикористаним utility (${unusedValue})"
+                                    : $"Смерть із {unusedCount} невикористаними гранатами (${unusedValue})";
+                                personalMistakes.Add(new AnalysisIncident
+                                {
+                                    Id = $"unused-util-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
+                                    Category = "UnusedUtility",
+                                    Severity = utilSeverity,
+                                    RoundNumber = currentRound.RoundNumber,
+                                    TimeSeconds = seconds,
+                                    Title = utilTitle,
+                                    Description = $"На {seconds:F1}с раунду в інвентарі залишились: {string.Join(", ", unusedNames)}.",
+                                });
                             }
                         }
                     }
 
-                    if (unusedCount > 0)
+                    // Smart DryEarlyDeath: only flag genuine solo dry peeks (<25s) without support, utility, trade, and outside Eco/Pistol
+                    if (isEarlyDeath && isEnemyKill && attacker is not null)
                     {
-                        diedWithUnusedUtilityCount += unusedCount;
-                        unusedUtilityTotalValue += unusedValue;
+                        var roundBuyType = currentRound.EconomyCaptured
+                            ? currentRound.BuyType
+                            : ClassifyBuyType(currentRound.RoundNumber, currentRound.TeamEquipmentValue);
+                        var isEcoOrPistol = roundBuyType is "Eco" or "Pistol";
 
-                        // Fair timing filter:
-                        // - Early deaths (< 18s): don't punish carrying 1-2 nades; only low-priority note if stacked ($900+ & 3+ nades)
-                        // - Late deaths (>= 30s): highlight unused flashes/smokes/mollies/HE or $600+ utility loss
-                        // - Mid deaths (18-30s): only flag when carrying $600+
-                        var isEarlyUtilityDeath = seconds < 18.0;
-                        var isLateUtilityDeath = seconds >= 30.0;
-                        var shouldFlagUnusedUtility =
-                            (isLateUtilityDeath && (hasCoreUtility || unusedValue >= 600))
-                            || (!isEarlyUtilityDeath && !isLateUtilityDeath && unusedValue >= 600)
-                            || (isEarlyUtilityDeath && unusedCount >= 3 && unusedValue >= 900);
-
-                        if (shouldFlagUnusedUtility)
+                        var hasTeammateNearbyForExecute = false;
+                        if (!isEcoOrPistol && victimOrigin is not null)
                         {
-                            var utilSeverity = isLateUtilityDeath && (unusedValue >= 600 || unusedCount >= 3)
-                                ? "high"
-                                : "medium";
-                            var utilTitle = isLateUtilityDeath
-                                ? $"Пізня смерть ({seconds:F0}с) із невикористаним utility (${unusedValue})"
-                                : $"Смерть із {unusedCount} невикористаними гранатами (${unusedValue})";
-                            personalMistakes.Add(new AnalysisIncident
+                            foreach (var tm in demo.Players)
                             {
-                                Id = $"unused-util-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
-                                Category = "UnusedUtility",
-                                Severity = utilSeverity,
-                                RoundNumber = currentRound.RoundNumber,
-                                TimeSeconds = seconds,
-                                Title = utilTitle,
-                                Description = $"На {seconds:F1}с раунду в інвентарі залишились: {string.Join(", ", unusedNames)}.",
-                            });
+                                if (tm.SteamID == targetSteamId || tm.CSTeamNum != victim.CSTeamNum) continue;
+                                var tmPawn = tm.PlayerPawn;
+                                if (tmPawn is null || !tmPawn.IsAlive || tmPawn.Health <= 0) continue;
+                                var dxTm = (double)tmPawn.Origin.X - victimOrigin.Value.X;
+                                var dyTm = (double)tmPawn.Origin.Y - victimOrigin.Value.Y;
+                                if (dxTm * dxTm + dyTm * dyTm <= DryEarlyTeammateRadiusUnits * DryEarlyTeammateRadiusUnits)
+                                {
+                                    hasTeammateNearbyForExecute = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        var hasRecentSupportUtility = false;
+                        if (!isEcoOrPistol && !hasTeammateNearbyForExecute)
+                        {
+                            if (victimOrigin is not null)
+                            {
+                                var utilRadSq = DryEarlyUtilityRadiusUnits * DryEarlyUtilityRadiusUnits;
+                                foreach (var uEv in currentRound.TeamUtilityEvents)
+                                {
+                                    if (uEv.Team != victim.CSTeamNum) continue;
+                                    var age = seconds - uEv.RoundSec;
+                                    if (age < -0.25 || age > DryEarlyUtilityWindowSeconds) continue;
+                                    var udx = (double)uEv.X - victimOrigin.Value.X;
+                                    var udy = (double)uEv.Y - victimOrigin.Value.Y;
+                                    if (udx * udx + udy * udy <= utilRadSq)
+                                    {
+                                        hasRecentSupportUtility = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                hasRecentSupportUtility = currentRound.TargetUsedCoverUtility;
+                            }
+                        }
+
+                        if (!isEcoOrPistol && !hasTeammateNearbyForExecute && !hasRecentSupportUtility)
+                        {
+                            // Defer until trade window (4.5s) expires — cleared if a teammate trades the killer
+                            currentRound.PendingDryEarlyDeath = (
+                                seconds,
+                                attacker.SteamID,
+                                killerName ?? "ворог",
+                                displayWeapon,
+                                vx,
+                                vy);
                         }
                     }
-                }
 
-                if (isEarlyDeath && !currentRound.TargetUsedCoverUtility)
-                {
-                    dryEarlyDeathCount++;
-                    personalMistakes.Add(new AnalysisIncident
+                    // Team mistakes on target death: teamkill, died while team-flashed, or nearby teammate trade tracking
+                    if (attacker is not null && attacker.SteamID != targetSteamId && attacker.CSTeamNum == victim.CSTeamNum)
                     {
-                        Id = $"dry-early-r{currentRound.RoundNumber}-{personalMistakes.Count + 1}",
-                        Category = "DryEarlyDeath",
-                        Severity = "high",
-                        RoundNumber = currentRound.RoundNumber,
-                        TimeSeconds = seconds,
-                        Title = $"Рання суха смерть на {seconds:F1}с",
-                        Description = $"Загинув до 25-ї секунди без попередньої флешки чи смоку (вбив {killerName ?? "ворог"} з {displayWeapon}).",
-                    });
-                }
-
-                // Team mistakes on target death: teamkill, died while team-flashed, or nearby teammate trade tracking
-                if (attacker is not null && attacker.SteamID != targetSteamId && attacker.CSTeamNum == victim.CSTeamNum)
-                {
-                    teamKillsReceived++;
-                    teamIncidents.Add(new AnalysisIncident
-                    {
-                        Id = $"teamkill-r{currentRound.RoundNumber}-{teamIncidents.Count + 1}",
-                        Category = "TeamKill",
-                        Severity = "high",
-                        RoundNumber = currentRound.RoundNumber,
-                        TimeSeconds = seconds,
-                        Title = "Тімкіл від союзника",
-                        Description = $"{attacker.PlayerName ?? "Тіммейт"} вбив тебе з {displayWeapon}.",
-                    });
-                }
-                else if (isEnemyKill)
-                {
-                    // Did target die while flashed by a teammate?
-                    if (currentRound.LastTeamFlash is { } ltf && demo.CurrentGameTime.Value <= ltf.UntilGameTime)
-                    {
-                        diedWhileTeamFlashedCount++;
-                        ltf.Incident.Severity = "high";
-                        ltf.Incident.Title = "Тіммейт засліпив перед смертю";
-                        ltf.Incident.Description = $"{ltf.FlasherName} засліпив тебе на {ltf.Duration:F1}с, і через мить тебе вбив {killerName ?? "ворог"} ({displayWeapon}).";
-                    }
-
-                    // --- DEEP PERSONAL MISTAKE DETECTORS ---
-                    var vx = victimOrigin is not null ? MathF.Round(victimOrigin.Value.X, 1) : (float?)null;
-                    var vy = victimOrigin is not null ? MathF.Round(victimOrigin.Value.Y, 1) : (float?)null;
-
-                    if (victimOrigin is not null)
-                    {
-                        targetDeathRecords.Add((currentSideLabel, currentRound.RoundNumber, seconds, victimOrigin.Value.X, victimOrigin.Value.Y));
-                    }
-
-                    // 1. Backstab / Flank death (> 100° between victim Yaw and vector to attacker)
-                    // Exclude deaths where the player simply turned away from a recent enemy flashbang (last 1.5s) or was under BlindEvent
-                    if (victimPawn is not null && victimOrigin is not null && attackerOrigin is not null)
-                    {
-                        var dxAtt = (double)attackerOrigin.Value.X - victimOrigin.Value.X;
-                        var dyAtt = (double)attackerOrigin.Value.Y - victimOrigin.Value.Y;
-                        if (dxAtt * dxAtt + dyAtt * dyAtt > 16.0)
+                        teamKillsReceived++;
+                        teamIncidents.Add(new AnalysisIncident
                         {
-                            var angleToAttacker = Math.Atan2(dyAtt, dxAtt) * (180.0 / Math.PI);
-                            var victimYaw = (double)victimPawn.EyeAngles.Yaw;
-                            var deltaAngle = (((angleToAttacker - victimYaw) % 360.0) + 540.0) % 360.0 - 180.0;
-                            var absAngle = Math.Abs(deltaAngle);
-                            if (absAngle > BackstabAngleThresholdDegrees)
-                            {
-                                var nowGt = demo.CurrentGameTime.Value;
-                                var wasBlindedByFlash =
-                                    (currentRound.LastTargetEnemyBlindGameTime.HasValue
-                                        && (nowGt - currentRound.LastTargetEnemyBlindGameTime.Value) <= BackstabFlashTurnWindowSeconds)
-                                    || (blindUntilBySteamId.TryGetValue(targetSteamId, out var targetBlindUntil)
-                                        && nowGt <= targetBlindUntil + 0.5f);
+                            Id = $"teamkill-r{currentRound.RoundNumber}-{teamIncidents.Count + 1}",
+                            Category = "TeamKill",
+                            Severity = "high",
+                            RoundNumber = currentRound.RoundNumber,
+                            TimeSeconds = seconds,
+                            Title = "Тімкіл від союзника",
+                            Description = $"{attacker.PlayerName ?? "Тіммейт"} вбив тебе з {displayWeapon}.",
+                        });
+                    }
+                    else if (isEnemyKill)
+                    {
+                        // Did target die while flashed by a teammate?
+                        if (currentRound.LastTeamFlash is { } ltf && demo.CurrentGameTime.Value <= ltf.UntilGameTime)
+                        {
+                            diedWhileTeamFlashedCount++;
+                            ltf.Incident.Severity = "high";
+                            ltf.Incident.Title = "Тіммейт засліпив перед смертю";
+                            ltf.Incident.Description = $"{ltf.FlasherName} засліпив тебе на {ltf.Duration:F1}с, і через мить тебе вбив {killerName ?? "ворог"} ({displayWeapon}).";
+                        }
 
-                                var enemyFlashNearPlayer = false;
-                                if (!wasBlindedByFlash)
+                        // --- DEEP PERSONAL MISTAKE DETECTORS ---
+                        if (victimOrigin is not null)
+                        {
+                            targetDeathRecords.Add((currentSideLabel, currentRound.RoundNumber, seconds, victimOrigin.Value.X, victimOrigin.Value.Y));
+                        }
+
+                        // 1. Backstab / Flank death (> 100° between victim Yaw and vector to attacker)
+                        // Exclude deaths where the player simply turned away from a recent enemy flashbang (last 1.5s) or was under BlindEvent
+                        if (victimPawn is not null && victimOrigin is not null && attackerOrigin is not null)
+                        {
+                            var dxAtt = (double)attackerOrigin.Value.X - victimOrigin.Value.X;
+                            var dyAtt = (double)attackerOrigin.Value.Y - victimOrigin.Value.Y;
+                            if (dxAtt * dxAtt + dyAtt * dyAtt > 16.0)
+                            {
+                                var angleToAttacker = Math.Atan2(dyAtt, dxAtt) * (180.0 / Math.PI);
+                                var victimYaw = (double)victimPawn.EyeAngles.Yaw;
+                                var deltaAngle = (((angleToAttacker - victimYaw) % 360.0) + 540.0) % 360.0 - 180.0;
+                                var absAngle = Math.Abs(deltaAngle);
+                                if (absAngle > BackstabAngleThresholdDegrees)
                                 {
-                                    foreach (var (flashGt, fx, fy) in currentRound.RecentEnemyFlashes)
+                                    var nowGt = demo.CurrentGameTime.Value;
+                                    var wasBlindedByFlash =
+                                        (currentRound.LastTargetEnemyBlindGameTime.HasValue
+                                            && (nowGt - currentRound.LastTargetEnemyBlindGameTime.Value) <= BackstabFlashTurnWindowSeconds)
+                                        || (blindUntilBySteamId.TryGetValue(targetSteamId, out var targetBlindUntil)
+                                            && nowGt <= targetBlindUntil + 0.5f);
+
+                                    var enemyFlashNearPlayer = false;
+                                    if (!wasBlindedByFlash)
                                     {
-                                        if (nowGt < flashGt || (nowGt - flashGt) > BackstabFlashTurnWindowSeconds)
+                                        foreach (var (flashGt, fx, fy) in currentRound.RecentEnemyFlashes)
                                         {
-                                            continue;
+                                            if (nowGt < flashGt || (nowGt - flashGt) > BackstabFlashTurnWindowSeconds)
+                                            {
+                                                continue;
+                                            }
+                                            var fdx = (double)fx - victimOrigin.Value.X;
+                                            var fdy = (double)fy - victimOrigin.Value.Y;
+                                            if (fdx * fdx + fdy * fdy <= BackstabFlashTurnMaxDistanceUnits * BackstabFlashTurnMaxDistanceUnits)
+                                            {
+                                                enemyFlashNearPlayer = true;
+                                                break;
+                                            }
                                         }
-                                        var fdx = (double)fx - victimOrigin.Value.X;
-                                        var fdy = (double)fy - victimOrigin.Value.Y;
-                                        if (fdx * fdx + fdy * fdy <= BackstabFlashTurnMaxDistanceUnits * BackstabFlashTurnMaxDistanceUnits)
+                                    }
+
+                                    if (!wasBlindedByFlash && !enemyFlashNearPlayer)
+                                    {
+                                        backstabDeathsCount++;
+                                        var roundedDeg = (int)Math.Round(absAngle);
+                                        deepMistakeIncidents.Add(new DeepMistakeIncident
                                         {
-                                            enemyFlashNearPlayer = true;
-                                            break;
+                                            Id = $"backstab-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
+                                            RoundNumber = currentRound.RoundNumber,
+                                            TimeSeconds = seconds,
+                                            Category = "BackstabDeath",
+                                            Severity = absAngle >= 135.0 ? "high" : "medium",
+                                            Title = $"Смерть у спину / збоку ({roundedDeg}°)",
+                                            Details = $"Смерть у спину, кут {roundedDeg}° — ворог {killerName ?? "опонент"} ({displayWeapon}) зайшов із флангу або ти відвернувся у невдалий таймінг.",
+                                            X = vx,
+                                            Y = vy,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Smart Greedy Overpeek: verify player actively swung toward enemy or re-peeked after >0.8s pause
+                        // Exclude holding angle (<65u & avg speed <70 u/s) and retreating (distance grew or dot < 0.15)
+                        if (currentRound.LastTargetKill is { } lastKill)
+                        {
+                            var sinceKill = Math.Round(seconds - lastKill.TimeSeconds, 1);
+                            if (sinceKill >= 0.0 && sinceKill <= GreedyOverpeekWindowSeconds)
+                            {
+                                var isGenuineOverpeek = false;
+                                var movementNote = string.Empty;
+
+                                if (lastKill.KillX.HasValue
+                                    && lastKill.KillY.HasValue
+                                    && victimOrigin is not null
+                                    && attackerOrigin is not null)
+                                {
+                                    var killX = (double)lastKill.KillX.Value;
+                                    var killY = (double)lastKill.KillY.Value;
+                                    var deathX = (double)victimOrigin.Value.X;
+                                    var deathY = (double)victimOrigin.Value.Y;
+                                    var killerX = (double)attackerOrigin.Value.X;
+                                    var killerY = (double)attackerOrigin.Value.Y;
+
+                                    var moveDx = deathX - killX;
+                                    var moveDy = deathY - killY;
+                                    var displacement = Math.Sqrt(moveDx * moveDx + moveDy * moveDy);
+
+                                    var toKillerFromKillX = killerX - killX;
+                                    var toKillerFromKillY = killerY - killY;
+                                    var distAtKill = Math.Sqrt(toKillerFromKillX * toKillerFromKillX + toKillerFromKillY * toKillerFromKillY);
+
+                                    var toKillerFromDeathX = killerX - deathX;
+                                    var toKillerFromDeathY = killerY - deathY;
+                                    var distAtDeath = Math.Sqrt(toKillerFromDeathX * toKillerFromDeathX + toKillerFromDeathY * toKillerFromDeathY);
+
+                                    var dotTowardsKiller = (displacement > 1.0 && distAtKill > 1.0)
+                                        ? (moveDx * toKillerFromKillX + moveDy * toKillerFromKillY) / (displacement * distAtKill)
+                                        : 0.0;
+
+                                    var currentSpeed = victimPawn is not null
+                                        ? Math.Sqrt((double)victimPawn.Velocity.X * victimPawn.Velocity.X + (double)victimPawn.Velocity.Y * victimPawn.Velocity.Y)
+                                        : 0.0;
+
+                                    var velDotTowardsKiller = (victimPawn is not null && currentSpeed > 1.0 && distAtDeath > 1.0)
+                                        ? ((double)victimPawn.Velocity.X * toKillerFromDeathX + (double)victimPawn.Velocity.Y * toKillerFromDeathY) / (currentSpeed * distAtDeath)
+                                        : 0.0;
+
+                                    var postKillSpeedSum = 0.0;
+                                    var postKillSamples = 0;
+                                    var hadPauseAfterKill = false;
+                                    foreach (var sample in currentRound.TargetPositionHistory)
+                                    {
+                                        if (sample.GameTime < lastKill.GameTime) continue;
+                                        postKillSpeedSum += sample.Speed;
+                                        postKillSamples++;
+                                        if ((sample.GameTime - lastKill.GameTime) >= 0.20f && sample.Speed < 65f)
+                                        {
+                                            hadPauseAfterKill = true;
                                         }
+                                    }
+
+                                    var avgSpeed = postKillSamples > 0
+                                        ? postKillSpeedSum / postKillSamples
+                                        : currentSpeed;
+
+                                    var stoodStillHoldingAngle = displacement < OverpeekStandStillMaxDistUnits
+                                        && avgSpeed < OverpeekStandStillMaxSpeed;
+                                    var retreated = distAtDeath > distAtKill || dotTowardsKiller < OverpeekTowardKillerMinDot;
+
+                                    var activeForwardPush = !stoodStillHoldingAngle
+                                        && !retreated
+                                        && displacement >= OverpeekActivePushMinDistUnits;
+
+                                    var repeekAfterPause = !stoodStillHoldingAngle
+                                        && sinceKill > OverpeekRepeekMinPauseSeconds
+                                        && hadPauseAfterKill
+                                        && currentSpeed >= OverpeekRepeekMinSpeed
+                                        && velDotTowardsKiller >= 0.20;
+
+                                    if (activeForwardPush)
+                                    {
+                                        isGenuineOverpeek = true;
+                                        movementNote = $"активний вихід уперед (+{(int)Math.Round(displacement)}u до ворога)";
+                                    }
+                                    else if (repeekAfterPause)
+                                    {
+                                        isGenuineOverpeek = true;
+                                        movementNote = $"повторний пік після паузи ({(int)Math.Round(currentSpeed)} u/s)";
                                     }
                                 }
 
-                                if (!wasBlindedByFlash && !enemyFlashNearPlayer)
+                                if (isGenuineOverpeek)
                                 {
-                                    backstabDeathsCount++;
-                                    var roundedDeg = (int)Math.Round(absAngle);
+                                    greedyOverpeeksCount++;
+                                    var isCtSide = currentRound.PlayerSide == CSTeamNumber.CounterTerrorist;
+                                    var hadAdvantage = lastKill.AliveTeam > lastKill.AliveEnemy;
+                                    var ctxNote = isCtSide && hadAdvantage
+                                        ? $"За CT у перевазі {lastKill.AliveTeam}v{lastKill.AliveEnemy} достатньо було відійти після фрагу."
+                                        : isCtSide
+                                            ? "За CT після першого фрагу варто було змінити позицію або відкотитися."
+                                            : hadAdvantage
+                                                ? $"Команда вже мала перевагу {lastKill.AliveTeam}v{lastKill.AliveEnemy} — повторний пік був зайвим."
+                                                : "Після фрагу ти агресивно вийшов на другий контакт без підтримки.";
+
                                     deepMistakeIncidents.Add(new DeepMistakeIncident
                                     {
-                                        Id = $"backstab-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
+                                        Id = $"overpeek-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
                                         RoundNumber = currentRound.RoundNumber,
                                         TimeSeconds = seconds,
-                                        Category = "BackstabDeath",
-                                        Severity = absAngle >= 135.0 ? "high" : "medium",
-                                        Title = $"Смерть у спину / збоку ({roundedDeg}°)",
-                                        Details = $"Смерть у спину, кут {roundedDeg}° — ворог {killerName ?? "опонент"} ({displayWeapon}) зайшов із флангу або ти відвернувся у невдалий таймінг.",
+                                        Category = "GreedyOverpeek",
+                                        Severity = (isCtSide || hadAdvantage) ? "high" : "medium",
+                                        Title = $"Жадібний перепік (+{sinceKill:F1}с після фрагу)",
+                                        Details = $"Зробив фраг по {lastKill.VictimName}, але {movementNote} і загинув від {killerName ?? "ворога"} ({displayWeapon}). {ctxNote}",
                                         X = vx,
                                         Y = vy,
                                     });
                                 }
                             }
                         }
-                    }
 
-                    // 2. Greedy Overpeek (died within <= 3.0s after getting a kill)
-                    if (currentRound.LastTargetKill is { } lastKill)
-                    {
-                        var sinceKill = Math.Round(seconds - lastKill.TimeSeconds, 1);
-                        if (sinceKill >= 0.0 && sinceKill <= GreedyOverpeekWindowSeconds)
+                        // 3. Lost First-Shot Duel (dealt first damage to killer OR fired 5+ shots in last 3.5s, yet lost duel)
+                        var killerSteamId = attacker!.SteamID;
+                        var killerWeaponClean = rawWeapon.StartsWith("weapon_", StringComparison.OrdinalIgnoreCase)
+                            ? rawWeapon["weapon_".Length..]
+                            : rawWeapon;
+                        if (!NonBulletWeapons.Contains(killerWeaponClean))
                         {
-                            greedyOverpeeksCount++;
-                            var isCtSide = currentRound.PlayerSide == CSTeamNumber.CounterTerrorist;
-                            var hadAdvantage = lastKill.AliveTeam > lastKill.AliveEnemy;
-                            var ctxNote = isCtSide && hadAdvantage
-                                ? $"За CT у перевазі {lastKill.AliveTeam}v{lastKill.AliveEnemy} достатньо було відійти після фрагу."
-                                : isCtSide
-                                    ? "За CT після першого фрагу варто було змінити позицію або відкотитися."
-                                    : hadAdvantage
-                                        ? $"Команда вже мала перевагу {lastKill.AliveTeam}v{lastKill.AliveEnemy} — повторний пік був зайвим."
-                                        : "Після фрагу ти залишився на відкритому куті й одразу отримав розмін.";
-
-                            deepMistakeIncidents.Add(new DeepMistakeIncident
+                            var windowStart = seconds - FirstShotDuelWindowSeconds;
+                            var dmgDealtToKiller = 0;
+                            double? firstDealtSec = null;
+                            foreach (var (hitSec, vId, d) in currentRound.TargetBulletDamageDealt)
                             {
-                                Id = $"overpeek-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
-                                RoundNumber = currentRound.RoundNumber,
-                                TimeSeconds = seconds,
-                                Category = "GreedyOverpeek",
-                                Severity = (isCtSide || hadAdvantage) ? "high" : "medium",
-                                Title = $"Жадібний перепік (+{sinceKill:F1}с після фрагу)",
-                                Details = $"Зробив фраг по {lastKill.VictimName}, але загинув від {killerName ?? "ворога"} ({displayWeapon}) через {sinceKill:F1}с. {ctxNote}",
-                                X = vx,
-                                Y = vy,
-                            });
-                        }
-                    }
-
-                    // 3. Lost First-Shot Duel (dealt first damage to killer OR fired 5+ shots in last 3.5s, yet lost duel)
-                    var killerSteamId = attacker!.SteamID;
-                    var killerWeaponClean = rawWeapon.StartsWith("weapon_", StringComparison.OrdinalIgnoreCase)
-                        ? rawWeapon["weapon_".Length..]
-                        : rawWeapon;
-                    if (!NonBulletWeapons.Contains(killerWeaponClean))
-                    {
-                        var windowStart = seconds - FirstShotDuelWindowSeconds;
-                        var dmgDealtToKiller = 0;
-                        double? firstDealtSec = null;
-                        foreach (var (hitSec, vId, d) in currentRound.TargetBulletDamageDealt)
-                        {
-                            if (vId == killerSteamId && hitSec >= windowStart && hitSec <= seconds)
-                            {
-                                dmgDealtToKiller += d;
-                                firstDealtSec ??= hitSec;
+                                if (vId == killerSteamId && hitSec >= windowStart && hitSec <= seconds)
+                                {
+                                    dmgDealtToKiller += d;
+                                    firstDealtSec ??= hitSec;
+                                }
                             }
-                        }
 
-                        double? firstTakenSec = null;
-                        foreach (var (_, hurtSec, aId) in currentRound.TargetBulletDamageTaken)
-                        {
-                            if (aId == killerSteamId && hurtSec >= windowStart && hurtSec <= seconds)
+                            double? firstTakenSec = null;
+                            foreach (var (_, hurtSec, aId) in currentRound.TargetBulletDamageTaken)
                             {
-                                firstTakenSec ??= hurtSec;
+                                if (aId == killerSteamId && hurtSec >= windowStart && hurtSec <= seconds)
+                                {
+                                    firstTakenSec ??= hurtSec;
+                                }
                             }
-                        }
 
-                        var shotsInDuel = currentRound.TargetGunFireTimes.Count(f => f.RoundSec >= windowStart && f.RoundSec <= seconds);
-                        var dealtFirst = firstDealtSec.HasValue && (!firstTakenSec.HasValue || firstDealtSec.Value <= firstTakenSec.Value);
-                        if (dealtFirst || shotsInDuel >= 5)
-                        {
-                            lostFirstShotDuelsCount++;
-                            var details = dmgDealtToKiller > 0
-                                ? $"Наніс {dmgDealtToKiller} HP по {killerName ?? "ворогу"} ({shotsInDuel} пострілів), але не дотиснув спрей / доведення й програв дуель проти {displayWeapon}."
-                                : $"Зробив {shotsInDuel} пострілів у перестрілці з {killerName ?? "ворогом"}, але програв дуель проти {displayWeapon} без влучань.";
-
-                            deepMistakeIncidents.Add(new DeepMistakeIncident
+                            var shotsInDuel = currentRound.TargetGunFireTimes.Count(f => f.RoundSec >= windowStart && f.RoundSec <= seconds);
+                            var dealtFirst = firstDealtSec.HasValue && (!firstTakenSec.HasValue || firstDealtSec.Value <= firstTakenSec.Value);
+                            if (dealtFirst || shotsInDuel >= 5)
                             {
-                                Id = $"lost-duel-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
-                                RoundNumber = currentRound.RoundNumber,
-                                TimeSeconds = seconds,
-                                Category = "LostFirstShotDuel",
-                                Severity = dmgDealtToKiller >= 70 ? "high" : "medium",
-                                Title = dmgDealtToKiller > 0
-                                    ? $"Програна дуель: наніс {dmgDealtToKiller} HP"
-                                    : $"Програна перестрілка ({shotsInDuel} пострілів)",
-                                Details = details,
-                                X = vx,
-                                Y = vy,
-                            });
-                        }
-                    }
+                                lostFirstShotDuelsCount++;
+                                var details = dmgDealtToKiller > 0
+                                    ? $"Наніс {dmgDealtToKiller} HP по {killerName ?? "ворогу"} ({shotsInDuel} пострілів), але не дотиснув спрей / доведення й програв дуель проти {displayWeapon}."
+                                    : $"Зробив {shotsInDuel} пострілів у перестрілці з {killerName ?? "ворогом"}, але програв дуель проти {displayWeapon} без влучань.";
 
-                    // 4. Anti-Eco Death (held primary rifle/AWP, died to pistol or close-range shotgun/SMG < 650u)
-                    if (victimPawn is not null)
-                    {
-                        var primaryWeapon = FindCarriedPrimaryRifleOrSniper(victimPawn);
-                        if (primaryWeapon is not null)
-                        {
-                            var isKillerPistol = PistolWeapons.Contains(killerWeaponClean);
-                            var isKillerCloseEco = CloseRangeEcoWeapons.Contains(killerWeaponClean);
-                            double? duelDist = (attackerOrigin is not null && victimOrigin is not null)
-                                ? Math.Sqrt(
-                                    Math.Pow((double)attackerOrigin.Value.X - victimOrigin.Value.X, 2)
-                                    + Math.Pow((double)attackerOrigin.Value.Y - victimOrigin.Value.Y, 2))
-                                : null;
-
-                            if (isKillerPistol || (isKillerCloseEco && duelDist.HasValue && duelDist.Value < AntiEcoCloseRangeUnits))
-                            {
-                                antiEcoDeathsCount++;
-                                var distText = duelDist.HasValue ? $" на дистанції ~{(int)Math.Round(duelDist.Value)} юнітів" : string.Empty;
                                 deepMistakeIncidents.Add(new DeepMistakeIncident
                                 {
-                                    Id = $"antieco-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
+                                    Id = $"lost-duel-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
                                     RoundNumber = currentRound.RoundNumber,
                                     TimeSeconds = seconds,
-                                    Category = "AntiEcoDeath",
-                                    Severity = "high",
-                                    Title = $"Смерть на анти-еко ({primaryWeapon} → {displayWeapon})",
-                                    Details = $"Маючи {primaryWeapon}, віддав девайс ворогу {killerName ?? "опоненту"} із {displayWeapon}{distText}. Тримай дальню дистанцію проти еко-закупу.",
+                                    Category = "LostFirstShotDuel",
+                                    Severity = dmgDealtToKiller >= 70 ? "high" : "medium",
+                                    Title = dmgDealtToKiller > 0
+                                        ? $"Програна дуель: наніс {dmgDealtToKiller} HP"
+                                        : $"Програна перестрілка ({shotsInDuel} пострілів)",
+                                    Details = details,
                                     X = vx,
                                     Y = vy,
                                 });
                             }
                         }
-                    }
 
-                    // Check if any living teammate was nearby (<= 750 units) to trade
-                    if (victimOrigin is not null)
-                    {
-                        string? nearestName = null;
-                        var nearestDist = double.MaxValue;
-                        foreach (var teammate in demo.Players)
+                        // 4. Anti-Eco Death (held primary rifle/AWP, died to pistol or close-range shotgun/SMG < 650u)
+                        if (victimPawn is not null)
                         {
-                            if (teammate.SteamID == targetSteamId || teammate.CSTeamNum != victim.CSTeamNum)
+                            var primaryWeapon = FindCarriedPrimaryRifleOrSniper(victimPawn);
+                            if (primaryWeapon is not null)
                             {
-                                continue;
-                            }
+                                var isKillerPistol = PistolWeapons.Contains(killerWeaponClean);
+                                var isKillerCloseEco = CloseRangeEcoWeapons.Contains(killerWeaponClean);
+                                double? duelDist = (attackerOrigin is not null && victimOrigin is not null)
+                                    ? Math.Sqrt(
+                                        Math.Pow((double)attackerOrigin.Value.X - victimOrigin.Value.X, 2)
+                                        + Math.Pow((double)attackerOrigin.Value.Y - victimOrigin.Value.Y, 2))
+                                    : null;
 
-                            var tmPawn = teammate.PlayerPawn;
-                            if (tmPawn is null || !tmPawn.IsAlive || tmPawn.Health <= 0)
-                            {
-                                continue;
-                            }
-
-                            var dxTm = (double)tmPawn.Origin.X - victimOrigin.Value.X;
-                            var dyTm = (double)tmPawn.Origin.Y - victimOrigin.Value.Y;
-                            var dist = Math.Sqrt(dxTm * dxTm + dyTm * dyTm);
-                            if (dist <= TeammateNearbyDistanceUnits && dist < nearestDist)
-                            {
-                                nearestDist = dist;
-                                nearestName = string.IsNullOrWhiteSpace(teammate.PlayerName)
-                                    ? "Тіммейт"
-                                    : teammate.PlayerName;
+                                if (isKillerPistol || (isKillerCloseEco && duelDist.HasValue && duelDist.Value < AntiEcoCloseRangeUnits))
+                                {
+                                    antiEcoDeathsCount++;
+                                    var distText = duelDist.HasValue ? $" на дистанції ~{(int)Math.Round(duelDist.Value)} юнітів" : string.Empty;
+                                    deepMistakeIncidents.Add(new DeepMistakeIncident
+                                    {
+                                        Id = $"antieco-r{currentRound.RoundNumber}-{deepMistakeIncidents.Count + 1}",
+                                        RoundNumber = currentRound.RoundNumber,
+                                        TimeSeconds = seconds,
+                                        Category = "AntiEcoDeath",
+                                        Severity = "high",
+                                        Title = $"Смерть на анти-еко ({primaryWeapon} → {displayWeapon})",
+                                        Details = $"Маючи {primaryWeapon}, віддав девайс ворогу {killerName ?? "опоненту"} із {displayWeapon}{distText}. Тримай дальню дистанцію проти еко-закупу.",
+                                        X = vx,
+                                        Y = vy,
+                                    });
+                                }
                             }
                         }
 
-                        if (nearestName is not null)
+                        // Check if any living teammate was nearby (<= 750 units) to trade
+                        if (victimOrigin is not null)
                         {
-                            currentRound.PendingUntradedDeath = (
-                                seconds,
-                                attacker!.SteamID,
-                                killerName ?? "ворога",
-                                nearestName,
-                                (int)Math.Round(nearestDist));
+                            string? nearestName = null;
+                            var nearestDist = double.MaxValue;
+                            foreach (var teammate in demo.Players)
+                            {
+                                if (teammate.SteamID == targetSteamId || teammate.CSTeamNum != victim.CSTeamNum)
+                                {
+                                    continue;
+                                }
+
+                                var tmPawn = teammate.PlayerPawn;
+                                if (tmPawn is null || !tmPawn.IsAlive || tmPawn.Health <= 0)
+                                {
+                                    continue;
+                                }
+
+                                var dxTm = (double)tmPawn.Origin.X - victimOrigin.Value.X;
+                                var dyTm = (double)tmPawn.Origin.Y - victimOrigin.Value.Y;
+                                var dist = Math.Sqrt(dxTm * dxTm + dyTm * dyTm);
+                                if (dist <= TeammateNearbyDistanceUnits && dist < nearestDist)
+                                {
+                                    nearestDist = dist;
+                                    nearestName = string.IsNullOrWhiteSpace(teammate.PlayerName)
+                                        ? "Тіммейт"
+                                        : teammate.PlayerName;
+                                }
+                            }
+
+                            if (nearestName is not null)
+                            {
+                                currentRound.PendingUntradedDeath = (
+                                    seconds,
+                                    attacker!.SteamID,
+                                    killerName ?? "ворога",
+                                    nearestName,
+                                    (int)Math.Round(nearestDist));
+                            }
                         }
                     }
                 }
@@ -3404,7 +3826,8 @@ public sealed class DemoParserService
         var clutchesWon = clutchDetails.Count(c => c.Won);
 
         var safeRounds = Math.Max(roundsCount, 1);
-        var earlyDeathRate = (double)earlyDeathsCount / safeRounds;
+        var dryEarlyRate = (double)dryEarlyDeathCount / safeRounds;
+        var survivalRate = (double)completedRounds.Count(r => !r.Died) / safeRounds;
         var utilDmgPerRound = (double)utilityDamage / safeRounds;
         var flashesPerRound = (double)enemiesFlashed / safeRounds;
 
@@ -3412,7 +3835,7 @@ public sealed class DemoParserService
             Math.Round(18.0 + hsPct * 0.42 + counterStrafePct * 0.42 + Math.Min(kdRatio, 2.2) * 14.0),
             10, 99);
         var positioningScore = (int)Math.Clamp(
-            Math.Round(86.0 - earlyDeathRate * 115.0 - diedWithGrenadeInHand * 7.0 - diedWhileReloading * 6.0 + (openWinrate - 50.0) * 0.25),
+            Math.Round(78.0 + (survivalRate - 0.30) * 45.0 - dryEarlyRate * 110.0 - greedyOverpeeksCount * 4.5 - diedWithGrenadeInHand * 6.0 - diedWhileReloading * 5.0 + (openWinrate - 50.0) * 0.2),
             10, 99);
         var utilityScore = (int)Math.Clamp(
             Math.Round(34.0 + utilDmgPerRound * 2.1 + flashesPerRound * 22.0 + flashAssists * 5.0 - selfFlashCount * 5.0 - Math.Min(diedWithUnusedUtilityCount, 15) * 1.2),
@@ -3424,19 +3847,23 @@ public sealed class DemoParserService
         // 5. Predictable Positions clustering (3+ deaths in same ~450u zone per half/side)
         var predictableZones = DetectPredictableZones(targetDeathRecords, deepMistakeIncidents);
 
-        // Merge classic personal mistakes into unified deep mistake feed too (avoiding duplicate IDs)
+        // Merge classic personal mistakes into unified deep mistake feed too (strictly avoiding duplicate IDs)
+        var existingDeepIds = deepMistakeIncidents.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var pm in personalMistakes)
         {
-            deepMistakeIncidents.Add(new DeepMistakeIncident
+            if (existingDeepIds.Add(pm.Id))
             {
-                Id = pm.Id,
-                RoundNumber = pm.RoundNumber,
-                TimeSeconds = pm.TimeSeconds,
-                Category = pm.Category,
-                Severity = pm.Severity,
-                Title = pm.Title,
-                Details = pm.Description,
-            });
+                deepMistakeIncidents.Add(new DeepMistakeIncident
+                {
+                    Id = pm.Id,
+                    RoundNumber = pm.RoundNumber,
+                    TimeSeconds = pm.TimeSeconds,
+                    Category = pm.Category,
+                    Severity = pm.Severity,
+                    Title = pm.Title,
+                    Details = pm.Description,
+                });
+            }
         }
 
         var avgTimeToDamageMs = engagementTtdSamplesMs.Count > 0
@@ -3645,6 +4072,119 @@ public sealed class DemoParserService
             },
         };
 
+        var avgPreAimDeg = advancedAnalytics.MechanicsBreakdown.AvgPreAimDegrees;
+        var preAimSamplesCount = advancedAnalytics.MechanicsBreakdown.PreAimSamples;
+        var survivedRoundsCount = completedRounds.Count(r => !r.Died);
+        var survivalPct = roundsCount > 0 ? Math.Round((double)survivedRoundsCount * 100.0 / roundsCount, 1) : 0.0;
+
+        personalAnalysis.SkillProfile.Breakdown = new SkillProfileBreakdown
+        {
+            Aim = new List<SkillMetricBreakdownItem>
+            {
+                new() { Label = "HS%", Value = $"{hsPct:F1}%", Tone = hsPct >= 50 ? "good" : hsPct >= 35 ? "warning" : "danger" },
+                new() { Label = "Counter-Strafe%", Value = $"{counterStrafePct:F1}%", Tone = counterStrafePct >= 80 ? "good" : counterStrafePct >= 65 ? "warning" : "danger" },
+                new() { Label = "ADR", Value = $"{adr:F1}", Tone = adr >= 85 ? "good" : adr >= 68 ? "warning" : "danger" },
+                new() { Label = "Pre-Aim°", Value = preAimSamplesCount > 0 ? $"{avgPreAimDeg:F1}°" : "—", Tone = preAimSamplesCount == 0 ? "neutral" : avgPreAimDeg < 6.0 ? "good" : avgPreAimDeg <= 11.0 ? "warning" : "danger" },
+            },
+            Positioning = new List<SkillMetricBreakdownItem>
+            {
+                new() { Label = "Виживаність%", Value = $"{survivalPct:F1}%", Tone = survivalPct >= 38 ? "good" : survivalPct >= 26 ? "warning" : "danger" },
+                new() { Label = "Соло ранні смерті", Value = dryEarlyDeathCount.ToString(), Tone = dryEarlyDeathCount == 0 ? "good" : dryEarlyDeathCount <= 2 ? "warning" : "danger" },
+                new() { Label = "Перепіки", Value = greedyOverpeeksCount.ToString(), Tone = greedyOverpeeksCount == 0 ? "good" : greedyOverpeeksCount <= 2 ? "warning" : "danger" },
+                new() { Label = "Смерті з гранатою", Value = diedWithGrenadeInHand.ToString(), Tone = diedWithGrenadeInHand == 0 ? "good" : diedWithGrenadeInHand == 1 ? "warning" : "danger" },
+            },
+            Utility = new List<SkillMetricBreakdownItem>
+            {
+                new() { Label = "Урон гранатами", Value = $"{utilityDamage} HP", Tone = utilityDamage >= 180 ? "good" : utilityDamage >= 80 ? "warning" : "danger" },
+                new() { Label = "Засліплено ворогів", Value = enemiesFlashed.ToString(), Tone = enemiesFlashed >= 8 ? "good" : enemiesFlashed >= 3 ? "warning" : "danger" },
+                new() { Label = "Втрачено гранат", Value = $"{diedWithUnusedUtilityCount} шт.", Tone = diedWithUnusedUtilityCount <= 4 ? "good" : diedWithUnusedUtilityCount <= 8 ? "warning" : "danger" },
+                new() { Label = "Самофлеші", Value = selfFlashCount.ToString(), Tone = selfFlashCount == 0 ? "good" : selfFlashCount <= 1 ? "warning" : "danger" },
+            },
+            Impact = new List<SkillMetricBreakdownItem>
+            {
+                new() { Label = "Open Duels", Value = $"+{openKills} / -{openDeaths}", Tone = openKills >= openDeaths ? "good" : "danger" },
+                new() { Label = "Мультікіли", Value = multiKillBreakdown.Total.ToString(), Tone = multiKillBreakdown.Total >= 4 ? "good" : multiKillBreakdown.Total >= 2 ? "warning" : "danger" },
+                new() { Label = "Клатчі", Value = $"{clutchesWon}/{clutchesAttempted}", Tone = clutchesWon > 0 ? "good" : clutchesAttempted == 0 ? "neutral" : "warning" },
+                new() { Label = "K/D", Value = $"{kdRatio:F2}", Tone = kdRatio >= 1.15 ? "good" : kdRatio >= 0.95 ? "warning" : "danger" },
+            },
+            Kast = new List<SkillMetricBreakdownItem>
+            {
+                new() { Label = "Раундів із K/A/S/T", Value = $"{kastRounds} / {roundsCount}", Tone = kastPercent >= 72 ? "good" : kastPercent >= 60 ? "warning" : "danger" },
+                new() { Label = "KAST%", Value = $"{kastPercent:F1}%", Tone = kastPercent >= 72 ? "good" : kastPercent >= 60 ? "warning" : "danger" },
+                new() { Label = "Вижив у раундах", Value = $"{survivedRoundsCount} / {roundsCount}", Tone = survivalPct >= 35 ? "good" : "neutral" },
+                new() { Label = "Розмінні фраги", Value = tradeKills.ToString(), Tone = tradeKills >= 3 ? "good" : "neutral" },
+            },
+        };
+
+        // Build full 10-player match Scoreboard with simplified HLTV 2.0-style Rating
+        var targetFinalTeamStr = FormatSide(finalSide);
+        var oppFinalTeamStr = finalSide == CSTeamNumber.CounterTerrorist
+            ? "T"
+            : finalSide == CSTeamNumber.Terrorist
+                ? "CT"
+                : "Unknown";
+
+        var scoreboardRows = new List<ScoreboardPlayerRow>();
+        foreach (var sb in scoreboardBySteamId.Values)
+        {
+            var isTarget = sb.SteamId == targetSteamId;
+            if (!isTarget && sb.RoundsPlayed == 0 && sb.Kills == 0 && sb.Deaths == 0 && sb.TotalDamage == 0)
+            {
+                continue;
+            }
+
+            var pRounds = isTarget ? Math.Max(roundsCount, 1) : Math.Max(sb.RoundsPlayed > 0 ? sb.RoundsPlayed : roundsCount, 1);
+            var pKills = isTarget ? totalKills : sb.Kills;
+            var pDeaths = isTarget ? totalDeaths : sb.Deaths;
+            var pAssists = isTarget ? totalAssists : sb.Assists;
+            var pDamage = isTarget ? totalDamage : sb.TotalDamage;
+            var pHs = isTarget ? totalHeadshots : sb.Headshots;
+            var pKastRounds = isTarget ? kastRounds : sb.KastRounds;
+
+            var pKd = pDeaths > 0 ? Math.Round((double)pKills / pDeaths, 2) : pKills;
+            var pAdr = Math.Round((double)pDamage / pRounds, 1);
+            var pHsPct = pKills > 0 ? Math.Round((double)pHs * 100.0 / pKills, 1) : 0.0;
+            var pKastPct = Math.Round(Math.Clamp((double)pKastRounds * 100.0 / pRounds, 0.0, 100.0), 1);
+
+            var kpr = (double)pKills / pRounds;
+            var dpr = (double)pDeaths / pRounds;
+            var apr = (double)pAssists / pRounds;
+            var impactVal = 2.13 * kpr + 0.42 * apr - 0.41;
+            var rawRating = 0.0073 * pKastPct + 0.3591 * kpr - 0.5329 * dpr + 0.2372 * impactVal + 0.0032 * pAdr + 0.1587;
+            var pRating = Math.Round(Math.Clamp(rawRating, 0.10, 3.00), 2);
+
+            var teamGroup = isTarget || sb.SameTeamRounds >= sb.OppTeamRounds ? 0 : 1;
+            var teamStr = teamGroup == 0
+                ? (targetFinalTeamStr is "CT" or "T" ? targetFinalTeamStr : FormatSide(sb.LastTeam))
+                : (oppFinalTeamStr is "CT" or "T" ? oppFinalTeamStr : FormatSide(sb.LastTeam));
+
+            scoreboardRows.Add(new ScoreboardPlayerRow
+            {
+                SteamId = sb.SteamId.ToString(),
+                Name = isTarget && !string.IsNullOrWhiteSpace(playerName) ? playerName : sb.Name,
+                Team = teamStr,
+                TeamGroup = teamGroup,
+                Kills = pKills,
+                Deaths = pDeaths,
+                Assists = pAssists,
+                KdRatio = pKd,
+                Adr = pAdr,
+                HsPercent = pHsPct,
+                KastPercent = pKastPct,
+                Rating = pRating,
+            });
+        }
+
+        var orderedScoreboard = scoreboardRows
+            .GroupBy(r => r.TeamGroup)
+            .OrderBy(g => g.Key)
+            .SelectMany(g => g
+                .OrderByDescending(r => r.Rating)
+                .ThenByDescending(r => r.Kills)
+                .ThenByDescending(r => r.Adr)
+                .Take(5))
+            .ToList();
+
         return new DemoAnalysisResponse
         {
             FilePath = string.IsNullOrWhiteSpace(displayFileName) ? normalizedPath : displayFileName,
@@ -3674,6 +4214,7 @@ public sealed class DemoParserService
                 UtilityDamage = utilityDamage,
                 TradeKills = tradeKills,
             },
+            Scoreboard = orderedScoreboard,
             TopWeapons = topWeapons,
             Rounds = roundBreakdowns,
             RadarEvents = radarEvents,
@@ -3844,6 +4385,22 @@ public sealed class DemoParserService
         public int Headshots { get; set; }
     }
 
+    private sealed class ScoreboardAccumulator(ulong steamId)
+    {
+        public ulong SteamId { get; } = steamId;
+        public string Name { get; set; } = steamId.ToString();
+        public CSTeamNumber LastTeam { get; set; } = CSTeamNumber.Unassigned;
+        public int Kills { get; set; }
+        public int Deaths { get; set; }
+        public int Assists { get; set; }
+        public int Headshots { get; set; }
+        public int TotalDamage { get; set; }
+        public int RoundsPlayed { get; set; }
+        public int KastRounds { get; set; }
+        public int SameTeamRounds { get; set; }
+        public int OppTeamRounds { get; set; }
+    }
+
     private sealed class TrackedProjectile
     {
         public int EntityId { get; init; }
@@ -3914,8 +4471,17 @@ public sealed class DemoParserService
         public string? BestAdvantageLabel { get; set; }
         public double BestAdvantageSeconds { get; set; }
         public (double DeathSeconds, ulong KillerSteamId, string KillerName, string TeammateName, int DistanceUnits)? PendingUntradedDeath { get; set; }
+        public (double DeathSeconds, ulong KillerSteamId, string KillerName, string DisplayWeapon, float? X, float? Y)? PendingDryEarlyDeath { get; set; }
         public (float UntilGameTime, string FlasherName, float Duration, AnalysisIncident Incident)? LastTeamFlash { get; set; }
-        public (double TimeSeconds, string VictimName, int AliveTeam, int AliveEnemy)? LastTargetKill { get; set; }
+        public (double TimeSeconds, float GameTime, string VictimName, int AliveTeam, int AliveEnemy, float? KillX, float? KillY)? LastTargetKill { get; set; }
+        public List<(double RoundSec, CSTeamNumber Team, float X, float Y)> TeamUtilityEvents { get; } = new();
+        public List<(float GameTime, float X, float Y, float Speed)> TargetPositionHistory { get; } = new();
+        public Dictionary<ulong, CSTeamNumber> RoundPlayerSides { get; } = new();
+        public HashSet<ulong> RoundKillsBy { get; } = new();
+        public HashSet<ulong> RoundAssistsBy { get; } = new();
+        public HashSet<ulong> RoundDied { get; } = new();
+        public HashSet<ulong> RoundTraded { get; } = new();
+        public Dictionary<ulong, (double DeathSeconds, ulong KillerSteamId, CSTeamNumber VictimTeam)> RoundDeathsForKast { get; } = new();
         public List<(float GameTime, double RoundSec)> TargetGunFireTimes { get; } = new();
         public List<(float GameTime, string WeaponGroup)> TargetWeaponShots { get; } = new();
         public List<(double RoundSec, ulong VictimSteamId, int Damage)> TargetBulletDamageDealt { get; } = new();

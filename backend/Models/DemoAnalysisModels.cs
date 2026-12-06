@@ -16,6 +16,7 @@ public sealed class DemoPlayersResponse
 
 public sealed class DemoAnalysisResponse
 {
+    public string? SessionId { get; set; }
     public string FilePath { get; set; } = string.Empty;
     public string SteamId { get; set; } = string.Empty;
     public string PlayerName { get; set; } = string.Empty;
@@ -24,6 +25,7 @@ public sealed class DemoAnalysisResponse
     public int TeamScore { get; set; }
     public int OpponentScore { get; set; }
     public PlayerSummaryStats Summary { get; set; } = new();
+    public List<ScoreboardPlayerRow> Scoreboard { get; set; } = new();
     public List<WeaponStat> TopWeapons { get; set; } = new();
     public List<RoundBreakdown> Rounds { get; set; } = new();
     public List<RadarEvent> RadarEvents { get; set; } = new();
@@ -33,6 +35,22 @@ public sealed class DemoAnalysisResponse
     public TeamAnalysis TeamAnalysis { get; set; } = new();
     public MatchVerdict MatchVerdict { get; set; } = new();
     public AdvancedAnalytics AdvancedAnalytics { get; set; } = new();
+}
+
+public sealed class ScoreboardPlayerRow
+{
+    public string SteamId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Team { get; set; } = "Unknown";
+    public int TeamGroup { get; set; } // 0 = Target player's team, 1 = Opponents
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public int Assists { get; set; }
+    public double KdRatio { get; set; }
+    public double Adr { get; set; }
+    public double HsPercent { get; set; }
+    public double KastPercent { get; set; }
+    public double Rating { get; set; }
 }
 
 public sealed class HeatmapPoint
@@ -125,6 +143,23 @@ public sealed class SkillProfile
     public int PositioningScore { get; set; }
     public int UtilityScore { get; set; }
     public int ImpactScore { get; set; }
+    public SkillProfileBreakdown Breakdown { get; set; } = new();
+}
+
+public sealed class SkillProfileBreakdown
+{
+    public List<SkillMetricBreakdownItem> Aim { get; set; } = new();
+    public List<SkillMetricBreakdownItem> Positioning { get; set; } = new();
+    public List<SkillMetricBreakdownItem> Utility { get; set; } = new();
+    public List<SkillMetricBreakdownItem> Impact { get; set; } = new();
+    public List<SkillMetricBreakdownItem> Kast { get; set; } = new();
+}
+
+public sealed class SkillMetricBreakdownItem
+{
+    public string Label { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public string Tone { get; set; } = "neutral"; // "good" | "warning" | "danger" | "neutral"
 }
 
 public sealed class TeamAnalysis
@@ -485,4 +520,39 @@ public sealed class EconomyMistakeItem
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string Severity { get; set; } = "medium";
+}
+
+public sealed class SwitchPlayerRequest
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string SteamId { get; set; } = string.Empty;
+}
+
+public sealed class MatchHistoryEntry
+{
+    public string Id { get; set; } = string.Empty;
+    public string DedupKey { get; set; } = string.Empty;
+    public DateTime AnalyzedAtUtc { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string SteamId { get; set; } = string.Empty;
+    public string PlayerName { get; set; } = string.Empty;
+    public string MapName { get; set; } = string.Empty;
+    public int TeamScore { get; set; }
+    public int OpponentScore { get; set; }
+    public string Result { get; set; } = "Draw"; // "Win" | "Loss" | "Draw"
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public int Assists { get; set; }
+    public double KdRatio { get; set; }
+    public double Adr { get; set; }
+    public double HsPercent { get; set; }
+    public double KastPercent { get; set; }
+    public double CounterStrafePercent { get; set; }
+    public double AvgPreAimDegrees { get; set; }
+    public double AvgTimeToDamageMs { get; set; }
+    public int AimScore { get; set; }
+    public int PositioningScore { get; set; }
+    public int UtilityScore { get; set; }
+    public int ImpactScore { get; set; }
+    public int MistakesCount { get; set; }
 }
