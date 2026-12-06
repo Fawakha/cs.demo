@@ -627,6 +627,8 @@ export default function TacticBoard() {
   const canvasWrapRef = useRef(null);
   const handleUndoRef = useRef(() => {});
   const dragMoveRef = useRef(null);
+  const dragHandlersRef = useRef({ move: () => {}, up: () => {} });
+  const saveNoticeTimerRef = useRef(null);
 
   const [mapKey, setMapKey] = useState('de_mirage');
   const [side, setSide] = useState('T');
@@ -770,6 +772,26 @@ export default function TacticBoard() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveNoticeTimerRef.current) {
+        clearTimeout(saveNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isDraggingMove) return;
+    const onWinMove = (ev) => dragHandlersRef.current.move(ev);
+    const onWinUp = () => dragHandlersRef.current.up();
+    window.addEventListener('mousemove', onWinMove);
+    window.addEventListener('mouseup', onWinUp);
+    return () => {
+      window.removeEventListener('mousemove', onWinMove);
+      window.removeEventListener('mouseup', onWinUp);
+    };
+  }, [isDraggingMove]);
 
   const evaluation = useMemo(
     () => evaluateTactic({ elements, side, mapScale: mapConfig.scale, mapKey }),
@@ -1043,6 +1065,7 @@ export default function TacticBoard() {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const clientY = e.touches ? e.touches[0].clientY : e.clientY;
     return {
@@ -1077,7 +1100,18 @@ export default function TacticBoard() {
 
     if (activeTool === 'player') {
       const sameSidePlayers = elements.filter((el) => el.kind === 'player' && el.side === side);
-      const nextNum = (sameSidePlayers.length % 5) + 1;
+      const oldestPlayer = sameSidePlayers.length >= 5 ? sameSidePlayers[0] : null;
+      const usedNumbers = new Set(sameSidePlayers.map((p) => p.number));
+      let nextNum = oldestPlayer ? oldestPlayer.number : 1;
+      if (!oldestPlayer) {
+        for (let slot = 1; slot <= 5; slot++) {
+          if (!usedNumbers.has(slot)) {
+            nextNum = slot;
+            break;
+          }
+        }
+      }
+
       const newPlayer = {
         id: `p-${Date.now()}`,
         kind: 'player',
@@ -1087,12 +1121,11 @@ export default function TacticBoard() {
         x: pt.x,
         y: pt.y,
       };
-      // If already 5 players on this side, replace oldest slot matching nextNum
+      // If already 5 players on this side, cycle by replacing the oldest placed player of this side
       setElements((prev) => {
-        const filtered =
-          sameSidePlayers.length >= 5
-            ? prev.filter((el) => !(el.kind === 'player' && el.side === side && el.number === nextNum))
-            : prev;
+        const filtered = oldestPlayer
+          ? prev.filter((el) => el.id !== oldestPlayer.id)
+          : prev;
         return [...filtered, newPlayer];
       });
       setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: newPlayer.id }]);
@@ -1378,11 +1411,18 @@ export default function TacticBoard() {
     setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: finalized.id }]);
   };
 
+  dragHandlersRef.current = {
+    move: handlePointerMove,
+    up: handlePointerUp,
+  };
+
   const handlePointerLeave = () => {
     setSnapTarget(null);
-    if (!dragMoveRef.current) {
-      setHoverMoveTarget(null);
+    // Keep active Drag-to-Move alive across canvas border (finalized via window mouseup)
+    if (dragMoveRef.current) {
+      return;
     }
+    setHoverMoveTarget(null);
     handlePointerUp();
   };
 
@@ -1413,7 +1453,13 @@ export default function TacticBoard() {
     localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
     setStratName('');
     setSaveNotice(`Збережено «${title}»`);
-    setTimeout(() => setSaveNotice(''), 2500);
+    if (saveNoticeTimerRef.current) {
+      clearTimeout(saveNoticeTimerRef.current);
+    }
+    saveNoticeTimerRef.current = setTimeout(() => {
+      setSaveNotice('');
+      saveNoticeTimerRef.current = null;
+    }, 2500);
   };
 
   const handleLoadStrat = (strat) => {

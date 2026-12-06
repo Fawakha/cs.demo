@@ -27,10 +27,10 @@ export default function TopWeapons({ weapons = [] }) {
                     <span className="weapon-name">{item.weapon}</span>
                   </div>
                   <div className="weapon-stats mono">
-                    <span className="weapon-kills">{item.kills} кілів</span>
-                    <span className="weapon-share">{item.sharePercentage.toFixed(1)}%</span>
+                    <span className="weapon-kills">{item.kills ?? 0} кілів</span>
+                    <span className="weapon-share">{(item.sharePercentage ?? 0).toFixed(1)}%</span>
                     <span className="weapon-hs" title="Відсоток хедшотів із цієї зброї">
-                      HS {item.headshotPercentage.toFixed(0)}%
+                      HS {(item.headshotPercentage ?? 0).toFixed(0)}%
                     </span>
                   </div>
                 </div>

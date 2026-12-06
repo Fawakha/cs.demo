@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { analyzeDemo, switchDemoPlayer } from './api/demoApi.js';
 import { MOCK_DEMO_ANALYSIS, buildMockAnalysisForPlayer } from './data/mockDemoData.js';
 import AnalysisForm from './components/AnalysisForm.jsx';
@@ -16,6 +16,15 @@ import ProgressPage from './components/ProgressPage.jsx';
 
 export default function App() {
   const radarSectionRef = useRef(null);
+  const jumpScrollTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (jumpScrollTimerRef.current) {
+        clearTimeout(jumpScrollTimerRef.current);
+      }
+    };
+  }, []);
 
   const [mainSection, setMainSection] = useState('demo'); // 'demo' | 'tactics' | 'progress'
   const [analysis, setAnalysis] = useState(null);
@@ -177,8 +186,12 @@ export default function App() {
     });
 
     // Wait a tick if switching from Page 2 -> Page 1 so radarRef is mounted
-    setTimeout(() => {
+    if (jumpScrollTimerRef.current) {
+      clearTimeout(jumpScrollTimerRef.current);
+    }
+    jumpScrollTimerRef.current = setTimeout(() => {
       radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      jumpScrollTimerRef.current = null;
     }, 60);
   };
 
@@ -247,6 +260,7 @@ export default function App() {
           isLoading={isLoading}
           uploadProgress={uploadProgress}
           isMockMode={isMockMode}
+          activeSteamId={analysis?.steamId || ''}
           mockPlayers={isMockMode ? MOCK_DEMO_ANALYSIS.players : null}
           mockMapName={isMockMode ? MOCK_DEMO_ANALYSIS.mapName : null}
         />

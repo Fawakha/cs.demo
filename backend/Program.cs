@@ -44,6 +44,9 @@ internal static class Program
         }
 #endif
 
+        var processStartUtc = DateTime.UtcNow;
+        DemoSessionCacheService.CleanupOrphanedTempFiles(processStartUtc);
+
         var app = BuildWebApplication(args);
 
 #if WINDOWS_TRAY
@@ -344,7 +347,7 @@ internal static class Program
                 return Results.BadRequest(new { error = "Некоректний SteamID64 гравця." });
             }
 
-            if (!sessionCache.TryGetSession(request.SessionId.Trim(), out var session) || session is null)
+            if (!sessionCache.TryAcquireSession(request.SessionId.Trim(), out var lease) || lease is null)
             {
                 return Results.NotFound(new
                 {
@@ -354,15 +357,19 @@ internal static class Program
 
             try
             {
-                var result = await parserService.AnalyzeAsync(
-                    session.DemFilePath,
-                    targetSteamId,
-                    cancellationToken,
-                    displayFileName: session.DisplayFileName,
-                    validateExtension: false);
+                using (lease)
+                {
+                    var session = lease.Session;
+                    var result = await parserService.AnalyzeAsync(
+                        session.DemFilePath,
+                        targetSteamId,
+                        cancellationToken,
+                        displayFileName: session.DisplayFileName,
+                        validateExtension: false);
 
-                result.SessionId = session.SessionId;
-                return Results.Ok(result);
+                    result.SessionId = session.SessionId;
+                    return Results.Ok(result);
+                }
             }
             catch (KeyNotFoundException ex)
             {

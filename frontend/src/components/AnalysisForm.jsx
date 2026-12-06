@@ -31,6 +31,7 @@ export default function AnalysisForm({
   isLoading,
   uploadProgress,
   isMockMode,
+  activeSteamId = '',
   mockPlayers = null,
   mockMapName = null,
 }) {
@@ -48,6 +49,12 @@ export default function AnalysisForm({
   const [isScanningPlayers, setIsScanningPlayers] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [playersError, setPlayersError] = useState('');
+
+  useEffect(() => {
+    if (activeSteamId && activeSteamId !== steamId) {
+      setSteamId(activeSteamId);
+    }
+  }, [activeSteamId]);
 
   useEffect(() => {
     if (rememberSteamId && steamId.trim()) {

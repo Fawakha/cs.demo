@@ -143,13 +143,17 @@ export default function RoundsTimeline({ rounds = [] }) {
                       </td>
 
                       <td>
-                        <span
-                          className={`result-badge ${
-                            round.result === 'Win' ? 'win' : 'loss'
-                          }`}
-                        >
-                          {round.result === 'Win' ? 'Перемога' : 'Поразка'}
-                        </span>
+                        {round.result === 'Win' || round.result === 'Loss' ? (
+                          <span
+                            className={`result-badge ${
+                              round.result === 'Win' ? 'win' : 'loss'
+                            }`}
+                          >
+                            {round.result === 'Win' ? 'Перемога' : 'Поразка'}
+                          </span>
+                        ) : (
+                          <span className="pill pill-muted mono">—</span>
+                        )}
                       </td>
 
                       <td className="mono">

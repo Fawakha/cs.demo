@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MAP_RADAR_CONFIG } from './RadarMap.jsx';
 import { exportMatchCardPng } from '../utils/matchCardExporter.js';
 
@@ -10,6 +10,15 @@ function normalizeMapKey(mapName) {
 export default function MatchHeroBanner({ data, isMockMode }) {
   const [isExporting, setIsExporting] = useState(false);
   const [exportDone, setExportDone] = useState(false);
+  const exportDoneTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportDoneTimerRef.current) {
+        clearTimeout(exportDoneTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!data) return null;
 
@@ -19,7 +28,13 @@ export default function MatchHeroBanner({ data, isMockMode }) {
     try {
       await exportMatchCardPng(data);
       setExportDone(true);
-      setTimeout(() => setExportDone(false), 2400);
+      if (exportDoneTimerRef.current) {
+        clearTimeout(exportDoneTimerRef.current);
+      }
+      exportDoneTimerRef.current = setTimeout(() => {
+        setExportDone(false);
+        exportDoneTimerRef.current = null;
+      }, 2400);
     } finally {
       setIsExporting(false);
     }

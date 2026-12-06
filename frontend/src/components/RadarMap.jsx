@@ -801,6 +801,7 @@ export default function RadarMap({
   showBackToMistakes = false,
   onBackToMistakes = null,
 }) {
+  const radarPanelRef = useRef(null);
   const canvasRef = useRef(null);
   const bgCanvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -1785,6 +1786,7 @@ export default function RadarMap({
     if (!canvas || !container) return;
 
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const scaleX = RADAR_SIZE / rect.width;
     const scaleY = RADAR_SIZE / rect.height;
     const mx = (e.clientX - rect.left) * scaleX;
@@ -1999,7 +2001,21 @@ export default function RadarMap({
         return;
       }
 
+      // Only activate hotkeys when the 2D radar stage is actually visible in the viewport
+      const wrapEl = containerRef.current;
+      if (!wrapEl) return;
+      const rect = wrapEl.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      const isVisibleInViewport =
+        rect.width > 0 && rect.height > 0 && rect.bottom > 60 && rect.top < vh - 60;
+      if (!isVisibleInViewport) return;
+
+      // Do not hijack Space when user has keyboard focus on a button/link outside the radar panel
       if (e.code === 'Space') {
+        const isInteractiveOutside =
+          (tag === 'BUTTON' || tag === 'A' || el?.getAttribute?.('role') === 'button') &&
+          !radarPanelRef.current?.contains(el);
+        if (isInteractiveOutside) return;
         e.preventDefault();
         ctx.handleTogglePlay();
         return;
@@ -2081,7 +2097,7 @@ export default function RadarMap({
     : null;
 
   return (
-    <section className="panel radar-panel">
+    <section className="panel radar-panel" ref={radarPanelRef}>
       <div className="panel-header radar-header">
         <div className="radar-header-text">
           <div className="radar-title-row">
@@ -2362,7 +2378,7 @@ export default function RadarMap({
                   <div className={`c4-hud-badge urgency-${liveBombHud.urgency} mono`}>
                     <span>C4{liveBombHud.site ? ` ${liveBombHud.site}` : ''}</span>
                     <span>·</span>
-                    <strong>{liveBombHud.remaining.toFixed(1)}s</strong>
+                    <strong>{(liveBombHud.remaining ?? 0).toFixed(1)}s</strong>
                   </div>
                 )}
                 {liveBombHud?.activeDefuse && (
@@ -2372,7 +2388,7 @@ export default function RadarMap({
                     }`}
                   >
                     DEFUSING ({liveBombHud.activeDefuse.durationSeconds}s) ·{' '}
-                    {liveBombHud.activeDefuse.defRemaining.toFixed(1)}s
+                    {(liveBombHud.activeDefuse.defRemaining ?? 0).toFixed(1)}s
                   </div>
                 )}
                 {liveBombHud?.phase === 'defused' && (
@@ -2445,7 +2461,7 @@ export default function RadarMap({
                         : 'Смерть'}
                   </span>
                   <span className="mono radar-tooltip-round">
-                    R{hoveredEvent.roundNumber} · {hoveredEvent.roundTimeSeconds.toFixed(1)}с
+                    R{hoveredEvent.roundNumber} · {(hoveredEvent.roundTimeSeconds ?? 0).toFixed(1)}с
                   </span>
                 </div>
 

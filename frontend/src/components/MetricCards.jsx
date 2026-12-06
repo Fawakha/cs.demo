@@ -52,7 +52,7 @@ function matchesEconomyFilter(round, filterKey) {
 }
 
 export default function MetricCards({ data }) {
-  const { summary, teamScore, totalRounds, rounds = [] } = data;
+  const { summary = {}, teamScore = 0, totalRounds = 0, rounds = [] } = data || {};
   const [economyFilter, setEconomyFilter] = useState('all');
 
   const filterCounts = useMemo(() => {
@@ -70,23 +70,24 @@ export default function MetricCards({ data }) {
     if (economyFilter === 'all' || rounds.length === 0) {
       const rCount = Math.max(totalRounds || rounds.length, 1);
       const wins = rounds.length > 0 ? rounds.filter((r) => r.won ?? r.result === 'Win').length : teamScore;
-      const kpr = summary.kills / rCount;
+      const kills = summary.kills ?? 0;
+      const kpr = kills / rCount;
       const winrate = (wins / rCount) * 100;
       return {
         roundsCount: totalRounds || rounds.length,
-        kills: summary.kills,
-        deaths: summary.deaths,
-        assists: summary.assists,
-        headshots: summary.headshots,
-        damage: summary.totalDamage,
-        kdRatio: summary.kdRatio,
-        adr: summary.adr,
-        hsPct: summary.headshotPercentage,
+        kills,
+        deaths: summary.deaths ?? 0,
+        assists: summary.assists ?? 0,
+        headshots: summary.headshots ?? 0,
+        damage: summary.totalDamage ?? 0,
+        kdRatio: summary.kdRatio ?? 0,
+        adr: summary.adr ?? 0,
+        hsPct: summary.headshotPercentage ?? 0,
         kpr,
         winrate,
         wins,
-        openKills: summary.openKills,
-        openDeaths: summary.openDeaths,
+        openKills: summary.openKills ?? 0,
+        openDeaths: summary.openDeaths ?? 0,
       };
     }
 
@@ -165,36 +166,36 @@ export default function MetricCards({ data }) {
   const cards = [
     {
       label: 'K/D Ratio',
-      value: hasRounds ? computed.kdRatio.toFixed(2) : '—',
-      sub: `${computed.kills} K / ${computed.deaths} D / ${computed.assists} A`,
-      tone: hasRounds ? getMetricTone('kd', computed.kdRatio) : 'neutral',
+      value: hasRounds ? (computed.kdRatio ?? 0).toFixed(2) : '—',
+      sub: `${computed.kills ?? 0} K / ${computed.deaths ?? 0} D / ${computed.assists ?? 0} A`,
+      tone: hasRounds ? getMetricTone('kd', computed.kdRatio ?? 0) : 'neutral',
     },
     {
       label: 'ADR',
-      value: hasRounds ? computed.adr.toFixed(1) : '—',
-      sub: `${computed.damage.toLocaleString('uk-UA')} шкоди за ${computed.roundsCount} раундів`,
-      tone: hasRounds ? getMetricTone('adr', computed.adr) : 'neutral',
+      value: hasRounds ? (computed.adr ?? 0).toFixed(1) : '—',
+      sub: `${(computed.damage ?? 0).toLocaleString('uk-UA')} шкоди за ${computed.roundsCount ?? 0} раундів`,
+      tone: hasRounds ? getMetricTone('adr', computed.adr ?? 0) : 'neutral',
     },
     {
       label: 'Headshot %',
-      value: computed.kills > 0 ? `${computed.hsPct.toFixed(1)}%` : '—',
-      sub: `${computed.headshots} із ${computed.kills} кілів у голову`,
-      tone: computed.kills > 0 ? getMetricTone('hs', computed.hsPct) : 'neutral',
+      value: (computed.kills ?? 0) > 0 ? `${(computed.hsPct ?? 0).toFixed(1)}%` : '—',
+      sub: `${computed.headshots ?? 0} із ${computed.kills ?? 0} кілів у голову`,
+      tone: (computed.kills ?? 0) > 0 ? getMetricTone('hs', computed.hsPct ?? 0) : 'neutral',
     },
     {
       label: 'KPR',
-      value: hasRounds ? computed.kpr.toFixed(2) : '—',
-      sub: `Кілів за раунд · Open: +${computed.openKills} / -${computed.openDeaths}`,
-      tone: hasRounds ? getMetricTone('kpr', computed.kpr) : 'neutral',
+      value: hasRounds ? (computed.kpr ?? 0).toFixed(2) : '—',
+      sub: `Кілів за раунд · Open: +${computed.openKills ?? 0} / -${computed.openDeaths ?? 0}`,
+      tone: hasRounds ? getMetricTone('kpr', computed.kpr ?? 0) : 'neutral',
     },
     {
       label: 'Winrate',
-      value: hasRounds ? `${computed.winrate.toFixed(0)}%` : '—',
+      value: hasRounds ? `${(computed.winrate ?? 0).toFixed(0)}%` : '—',
       sub:
         openTotal > 0
-          ? `${computed.wins} із ${computed.roundsCount} раундів виграно`
-          : `${computed.wins} перемог у ${computed.roundsCount} раундах`,
-      tone: hasRounds ? getMetricTone('winrate', computed.winrate) : 'neutral',
+          ? `${computed.wins ?? 0} із ${computed.roundsCount ?? 0} раундів виграно`
+          : `${computed.wins ?? 0} перемог у ${computed.roundsCount ?? 0} раундах`,
+      tone: hasRounds ? getMetricTone('winrate', computed.winrate ?? 0) : 'neutral',
     },
   ];
 

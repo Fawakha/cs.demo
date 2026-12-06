@@ -213,7 +213,7 @@ export default function UtilityPanel({
                   {flashedCount > 0 &&
                     g.flashedEnemies.map((fe, i) => (
                       <span key={i} className="victim-pill mono">
-                        {fe.name} · {fe.duration.toFixed(1)}с
+                        {fe.name} · {(fe.duration ?? 0).toFixed(1)}с
                       </span>
                     ))}
                 </div>

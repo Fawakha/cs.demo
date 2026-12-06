@@ -18,7 +18,7 @@ public sealed class DemoParserService
     private const double OverpeekRepeekMinPauseSeconds = 0.8;
     private const double OverpeekRepeekMinSpeed = 135.0;
     private const int PrematureReloadMinClip1 = 6;
-    private const float MinFlashMistakeBlindSeconds = 1.0f;
+    private const float MinFlashMistakeBlindSeconds = 1.2f;
     private const double TradeWindowSeconds = 4.0;
     private const double UntradedTeammateWindowSeconds = 4.5;
     private const double TeammateNearbyDistanceUnits = 750.0;
@@ -70,7 +70,7 @@ public sealed class DemoParserService
 
     private static readonly HashSet<string> NonBulletWeapons = new(StringComparer.OrdinalIgnoreCase)
     {
-        "hegrenade", "inferno", "molotov", "incgrenade", "flashbang", "smokegrenade", "decoy", "c4", "world", "worldspawn"
+        "hegrenade", "inferno", "molotov", "incgrenade", "flashbang", "smokegrenade", "decoy", "c4", "taser", "world", "worldspawn"
     };
 
     private static readonly Dictionary<string, string> WeaponDisplayNames = new(StringComparer.OrdinalIgnoreCase)
@@ -311,7 +311,7 @@ public sealed class DemoParserService
             normalizedPath,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.Read,
+            FileShare.Read | FileShare.Delete,
             bufferSize: 1024 * 64,
             useAsync: true))
         {
@@ -531,6 +531,30 @@ public sealed class DemoParserService
                     && (now - currentRound.TargetPositionHistory[0].GameTime) > 3.8f)
                 {
                     currentRound.TargetPositionHistory.RemoveAt(0);
+                }
+
+                // Capture Clip1 right when InReload transitions false -> true so CS2's mid-animation mag snap doesn't cause false positives
+                var activeWepNow = pawn.ActiveWeapon;
+                if (activeWepNow is not null && activeWepNow.InReload)
+                {
+                    var wepClass = activeWepNow.ServerClass.Name;
+                    if (!currentRound.WasTargetInReload
+                        || !string.Equals(currentRound.TargetReloadWeaponClass, wepClass, StringComparison.Ordinal))
+                    {
+                        currentRound.WasTargetInReload = true;
+                        currentRound.TargetReloadWeaponClass = wepClass;
+                        currentRound.TargetReloadStartClip1 = activeWepNow.Clip1;
+                    }
+                    else if (currentRound.TargetReloadStartClip1.HasValue && activeWepNow.Clip1 < currentRound.TargetReloadStartClip1.Value)
+                    {
+                        currentRound.TargetReloadStartClip1 = activeWepNow.Clip1;
+                    }
+                }
+                else
+                {
+                    currentRound.WasTargetInReload = false;
+                    currentRound.TargetReloadWeaponClass = null;
+                    currentRound.TargetReloadStartClip1 = null;
                 }
             }
         }
@@ -1068,6 +1092,20 @@ public sealed class DemoParserService
                 ? round.PlayerSide
                 : lastKnownSide;
 
+            // Pass 1: Resolve target player's exact current side first (critical on halftime R13 & OT side swaps)
+            foreach (var controller in demo.Players)
+            {
+                if (controller.SteamID != targetSteamId) continue;
+                if (controller.CSTeamNum is CSTeamNumber.CounterTerrorist or CSTeamNumber.Terrorist)
+                {
+                    side = controller.CSTeamNum;
+                    round.PlayerSide = side;
+                    lastKnownSide = side;
+                    break;
+                }
+            }
+
+            // Pass 2: Aggregate team/enemy equipment & teammate eco values with guaranteed accurate side
             foreach (var controller in demo.Players)
             {
                 if (controller.SteamID < MinValidSteamId64) continue;
@@ -1101,7 +1139,6 @@ public sealed class DemoParserService
                     targetCashSpent = controller.InGameMoneyServices?.CashSpentThisRound ?? 0;
                     targetMoneyLeft = controller.InGameMoneyServices?.Account ?? 0;
                     targetHasKit = pawn.ItemServices?.HasDefuser == true;
-                    side = controller.CSTeamNum;
                 }
                 else if (controller.CSTeamNum == side)
                 {
@@ -2153,7 +2190,7 @@ public sealed class DemoParserService
                 });
             }
 
-            // Track self-flash and team-flash on target player (strictly live round & exclude micro-blinds < 1.0s)
+            // Track self-flash and team-flash on target player (strictly live round & exclude micro-blinds)
             var isLiveRoundForBlind = currentRound is null || (!currentRound.HasEnded && !currentRound.Finalized);
             if (isLiveRoundForBlind
                 && victim.SteamID == targetSteamId
@@ -2161,7 +2198,7 @@ public sealed class DemoParserService
                 && e.BlindDuration >= MinFlashMistakeBlindSeconds)
             {
                 var flashSec = currentRound is not null ? Math.Round(GetSecondsSinceFreezeEnd(currentRound), 1) : 0.0;
-                if (attacker.SteamID == targetSteamId && e.BlindDuration >= 1.2f)
+                if (attacker.SteamID == targetSteamId)
                 {
                     selfFlashCount++;
                     if (currentRound is not null)
@@ -2181,8 +2218,7 @@ public sealed class DemoParserService
                     }
                 }
                 else if (attacker.SteamID != targetSteamId
-                    && attacker.CSTeamNum == victim.CSTeamNum
-                    && e.BlindDuration >= 1.2f)
+                    && attacker.CSTeamNum == victim.CSTeamNum)
                 {
                     teamFlashedCount++;
                     teamFlashedTotalSeconds += effectiveDuration;
@@ -2455,9 +2491,10 @@ public sealed class DemoParserService
                             if (bestSample is { } s)
                             {
                                 var vo = victimPawn.Origin;
+                                var victimHeadOffset = victimPawn.ViewOffset.Z > 10f ? victimPawn.ViewOffset.Z : 62f;
                                 var dx = vo.X - s.EyeX;
                                 var dy = vo.Y - s.EyeY;
-                                var dz = (vo.Z + 62f) - s.EyeZ;
+                                var dz = (vo.Z + victimHeadOffset) - s.EyeZ;
                                 var horizDist = Math.Sqrt((double)dx * dx + (double)dy * dy);
                                 var dist3D = Math.Sqrt((double)dx * dx + (double)dy * dy + (double)dz * dz);
                                 if (horizDist > 80.0 && dist3D > 80.0)
@@ -3053,9 +3090,21 @@ public sealed class DemoParserService
                         }
                         else if (activeWep is not null && activeWep.InReload)
                         {
-                            // Fair Reload check: do NOT penalize forced reloads with 0-2 bullets; flag premature reload (Clip1 >= 6)
-                            var clip1 = activeWep.Clip1;
-                            if (clip1 >= PrematureReloadMinClip1)
+                            // Fair Reload check: use Clip1 captured at reload start (prevents CS2 mid-animation mag-snap false positives)
+                            var currentClip = activeWep.Clip1;
+                            var hasTrackedStart = currentRound.WasTargetInReload
+                                && string.Equals(currentRound.TargetReloadWeaponClass, activeWep.ServerClass.Name, StringComparison.Ordinal)
+                                && currentRound.TargetReloadStartClip1.HasValue;
+                            var clipAtStart = hasTrackedStart
+                                ? Math.Min(currentRound.TargetReloadStartClip1!.Value, currentClip)
+                                : currentClip;
+                            var magAlreadySnappedIn = hasTrackedStart && currentClip > currentRound.TargetReloadStartClip1!.Value;
+                            var maxClip = GetWeaponMaxClip(activeWep);
+                            var looksLikeFullMagSnap = !hasTrackedStart && maxClip > 0 && currentClip >= maxClip;
+
+                            if (!looksLikeFullMagSnap
+                                && clipAtStart >= PrematureReloadMinClip1
+                                && !(magAlreadySnappedIn && clipAtStart < PrematureReloadMinClip1))
                             {
                                 diedWhileReloading++;
                                 var wepLabel = NormalizeActiveWeapon(activeWep);
@@ -3066,8 +3115,8 @@ public sealed class DemoParserService
                                     Severity = "high",
                                     RoundNumber = currentRound.RoundNumber,
                                     TimeSeconds = seconds,
-                                    Title = $"Передчасна перезарядка ({wepLabel}, {clip1} патр.)",
-                                    Description = $"Загинув від {killerName ?? "ворога"} під час перезарядки {wepLabel}, коли в обоймі ще залишалось {clip1} патронів.",
+                                    Title = $"Передчасна перезарядка ({wepLabel}, {clipAtStart} патр.)",
+                                    Description = $"Загинув від {killerName ?? "ворога"} під час перезарядки {wepLabel}, коли в обоймі ще залишалось {clipAtStart} патронів.",
                                 });
                             }
                         }
@@ -3358,10 +3407,12 @@ public sealed class DemoParserService
                                         && displacement >= OverpeekActivePushMinDistUnits;
 
                                     var repeekAfterPause = !stoodStillHoldingAngle
+                                        && !retreated
+                                        && distAtDeath <= distAtKill
                                         && sinceKill > OverpeekRepeekMinPauseSeconds
                                         && hadPauseAfterKill
                                         && currentSpeed >= OverpeekRepeekMinSpeed
-                                        && velDotTowardsKiller >= 0.20;
+                                        && velDotTowardsKiller >= 0.45;
 
                                     if (activeForwardPush)
                                     {
@@ -3598,7 +3649,7 @@ public sealed class DemoParserService
             normalizedPath,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.Read,
+            FileShare.Read | FileShare.Delete,
             bufferSize: 1024 * 64,
             useAsync: true))
         {
@@ -3933,7 +3984,7 @@ public sealed class DemoParserService
                 .ToList(),
         };
 
-        var matchVerdict = BuildMatchVerdict(personalAnalysis, teamAnalysis, adr, earlyDeathsCount, openKills, openDeaths);
+        var matchVerdict = BuildMatchVerdict(personalAnalysis, teamAnalysis, adr, openKills, openDeaths);
 
         var heatmapPoints = new List<HeatmapPoint>(radarEvents.Count);
         foreach (var ev in radarEvents)
@@ -4308,7 +4359,7 @@ public sealed class DemoParserService
 
     private static string ClassifyBuyType(int roundNumber, int teamEquipmentValue)
     {
-        if (roundNumber == 1 || roundNumber == 13)
+        if (roundNumber == 1 || (roundNumber == 13 && teamEquipmentValue < 6500))
         {
             return "Pistol";
         }
@@ -4476,6 +4527,9 @@ public sealed class DemoParserService
         public (double TimeSeconds, float GameTime, string VictimName, int AliveTeam, int AliveEnemy, float? KillX, float? KillY)? LastTargetKill { get; set; }
         public List<(double RoundSec, CSTeamNumber Team, float X, float Y)> TeamUtilityEvents { get; } = new();
         public List<(float GameTime, float X, float Y, float Speed)> TargetPositionHistory { get; } = new();
+        public bool WasTargetInReload { get; set; }
+        public int? TargetReloadStartClip1 { get; set; }
+        public string? TargetReloadWeaponClass { get; set; }
         public Dictionary<ulong, CSTeamNumber> RoundPlayerSides { get; } = new();
         public HashSet<ulong> RoundKillsBy { get; } = new();
         public HashSet<ulong> RoundAssistsBy { get; } = new();
@@ -4731,6 +4785,30 @@ public sealed class DemoParserService
         return selected;
     }
 
+    private static int GetWeaponMaxClip(CCSWeaponBase weapon)
+    {
+        var label = NormalizeActiveWeapon(weapon);
+        return label switch
+        {
+            "AK-47" or "M4A4" or "AUG" or "SG 553" or "MP9" or "MAC-10" or "MP7" or "MP5-SD" or "Dual Berettas" => 30,
+            "M4A1-S" or "Glock-18" or "Five-SeveN" or "G3SG1" or "SCAR-20" => 20,
+            "FAMAS" or "UMP-45" => 25,
+            "Galil AR" => 35,
+            "AWP" or "MAG-7" => 5,
+            "SSG 08" => 10,
+            "Desert Eagle" or "XM1014" or "Sawed-Off" => 7,
+            "R8 Revolver" or "Nova" => 8,
+            "USP-S" or "CZ75-Auto" => 12,
+            "P2000" or "P250" => 13,
+            "Tec-9" => 18,
+            "P90" => 50,
+            "PP-Bizon" => 64,
+            "M249" => 100,
+            "Negev" => 150,
+            _ => 0,
+        };
+    }
+
     private static bool IsGrenadeWeapon(CCSWeaponBase weapon)
     {
         var name = weapon.ServerClass.Name;
@@ -4758,7 +4836,6 @@ public sealed class DemoParserService
         PersonalAnalysis personal,
         TeamAnalysis team,
         double adr,
-        int earlyDeathsCount,
         int openKills,
         int openDeaths)
     {
