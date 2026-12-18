@@ -87,7 +87,7 @@ export default function SideComparisonChart({ sideComparison, showSummary = true
           <span className="side-tag side-ct">CT</span>
           <span className="bf-side-label">Захист</span>
         </div>
-        <span className="bf-axis-tag display-font">METRIC</span>
+        <span className="bf-axis-tag display-font">Метрика</span>
         <div className="bf-side-badge bf-t">
           <span className="bf-side-label">Атака</span>
           <span className="side-tag side-t">T</span>
@@ -144,7 +144,7 @@ export default function SideComparisonChart({ sideComparison, showSummary = true
           <span>HS {(ct.hsPercent ?? 0).toFixed(0)}%</span>
           <span className="meta-dot">·</span>
           <span>
-            Пом: <strong className={(ct.mistakesCount ?? 0) > 3 ? 'text-crimson' : ''}>{ct.mistakesCount ?? 0}</strong>
+            Помилки: <strong className={(ct.mistakesCount ?? 0) > 3 ? 'text-crimson' : ''}>{ct.mistakesCount ?? 0}</strong>
           </span>
         </div>
         <div className="bf-foot-side bf-foot-t">
@@ -155,7 +155,7 @@ export default function SideComparisonChart({ sideComparison, showSummary = true
           <span>HS {(t.hsPercent ?? 0).toFixed(0)}%</span>
           <span className="meta-dot">·</span>
           <span>
-            Пом: <strong className={(t.mistakesCount ?? 0) > 3 ? 'text-crimson' : ''}>{t.mistakesCount ?? 0}</strong>
+            Помилки: <strong className={(t.mistakesCount ?? 0) > 3 ? 'text-crimson' : ''}>{t.mistakesCount ?? 0}</strong>
           </span>
         </div>
       </div>

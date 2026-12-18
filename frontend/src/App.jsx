@@ -241,8 +241,7 @@ export default function App() {
           </nav>
 
           <div className="topbar-status mono">
-            <span className="status-dot" />
-            <span>LOCAL PARSER ENGINE · CS2</span>
+            <span>Офлайн · CS2</span>
           </div>
         </div>
       </header>
@@ -254,46 +253,85 @@ export default function App() {
           <ProgressPage isMockMode={isMockMode} refreshKey={historyRefreshKey} />
         ) : (
           <>
-            <AnalysisForm
-          onAnalyze={handleAnalyze}
-          onLoadMock={handleLoadMock}
-          isLoading={isLoading}
-          uploadProgress={uploadProgress}
-          isMockMode={isMockMode}
-          activeSteamId={analysis?.steamId || ''}
-          mockPlayers={isMockMode ? MOCK_DEMO_ANALYSIS.players : null}
-          mockMapName={isMockMode ? MOCK_DEMO_ANALYSIS.mapName : null}
-        />
+            {analysis ? (
+              <details
+                key={`${analysis.filePath || 'mock'}-${analysis.steamId || ''}`}
+                className="analysis-drawer"
+                open={isLoading}
+              >
+                <summary className="analysis-drawer-bar">
+                  <div className="analysis-drawer-meta">
+                    <span className="analysis-drawer-file mono" title={analysis.filePath}>
+                      {(analysis.filePath || 'demo.dem').split(/[\\/]/).pop()}
+                    </span>
+                    <span className="meta-dot">·</span>
+                    <span className="mono">{analysis.mapName || 'CS2'}</span>
+                    <span className="meta-dot">·</span>
+                    <span>{analysis.playerName || analysis.steamId}</span>
+                    {isMockMode && <span className="pill pill-amber mono">MOCK</span>}
+                  </div>
+                  <span className="analysis-drawer-trigger">
+                    Завантажити іншу демку <span aria-hidden="true">▾</span>
+                  </span>
+                </summary>
+                <div className="analysis-drawer-body">
+                  <AnalysisForm
+                    onAnalyze={handleAnalyze}
+                    onLoadMock={handleLoadMock}
+                    isLoading={isLoading}
+                    uploadProgress={uploadProgress}
+                    isMockMode={isMockMode}
+                    activeSteamId={analysis?.steamId || ''}
+                    mockPlayers={isMockMode ? MOCK_DEMO_ANALYSIS.players : null}
+                    mockMapName={isMockMode ? MOCK_DEMO_ANALYSIS.mapName : null}
+                  />
+                </div>
+              </details>
+            ) : (
+              <AnalysisForm
+                onAnalyze={handleAnalyze}
+                onLoadMock={handleLoadMock}
+                isLoading={isLoading}
+                uploadProgress={uploadProgress}
+                isMockMode={isMockMode}
+                activeSteamId={analysis?.steamId || ''}
+                mockPlayers={isMockMode ? MOCK_DEMO_ANALYSIS.players : null}
+                mockMapName={isMockMode ? MOCK_DEMO_ANALYSIS.mapName : null}
+              />
+            )}
 
         {error && (
-          <div className="alert alert-error" role="alert">
-            <strong>Помилка аналізу:</strong> {error}
+          <div className="alert alert-error alert-with-action" role="alert">
+            <div>
+              <strong>Помилка аналізу:</strong> {error}
+              <div className="alert-recovery-hint">
+                Перевірте, що файл має формат <code className="mono">.dem</code>,{' '}
+                <code className="mono">.dem.zst</code> або <code className="mono">.dem.bz2</code> (до 1 ГБ) і локальний сервер запущений.
+              </div>
+            </div>
+            {!analysis && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleLoadMock}
+              >
+                Відкрити демо-приклад
+              </button>
+            )}
           </div>
-        )}
-
-        {isLoading && (
-          <section className="panel loading-panel">
-            <div className="loading-pulse" />
-            <h3>
-              {uploadProgress?.phase === 'parsing'
-                ? 'Читаємо тіки, траєкторії, гранати та глибокий аналіз помилок...'
-                : `Завантажуємо .dem файл (${uploadProgress?.percent ?? 0}%)...`}
-            </h3>
-            <p className="panel-subtitle">
-              Великі .dem файли (150–500 МБ) зазвичай передаються локально за 1–3 секунди та парсяться за кілька секунд.
-            </p>
-          </section>
         )}
 
         {!isLoading && analysis && (
           <div className="dashboard-stack">
-            {/* Match Hero Banner right below header/form */}
+            {/* Match Hero Banner right below compact drawer */}
             <MatchHeroBanner data={analysis} isMockMode={isMockMode} />
 
-            {/* Prominent Two-Page Navigation Bar */}
-            <nav className="page-nav-bar" aria-label="Навігація по розділах аналізу">
+            {/* Slim Underline Match View Navigation */}
+            <nav className="page-nav-bar" role="tablist" aria-label="Навігація по розділах аналізу">
               <button
                 type="button"
+                role="tab"
+                aria-selected={activePage === 'overview'}
                 className={`page-nav-tab ${activePage === 'overview' ? 'active' : ''}`}
                 onClick={() => {
                   setActivePage('overview');
@@ -306,6 +344,8 @@ export default function App() {
 
               <button
                 type="button"
+                role="tab"
+                aria-selected={activePage === 'mistakes'}
                 className={`page-nav-tab ${activePage === 'mistakes' ? 'active' : ''}`}
                 onClick={() => {
                   setActivePage('mistakes');
@@ -332,6 +372,50 @@ export default function App() {
                     setJumpedFromMistakes(false);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
+                />
+
+                {/* Tightly coupled 2D Radar + Round Utility so grenade hover highlights trajectories right above */}
+                <div className="radar-utility-group" ref={radarSectionRef}>
+                  <RadarMap
+                    mapName={analysis.mapName}
+                    targetSteamId={analysis.steamId}
+                    radarEvents={analysis.radarEvents || []}
+                    heatmapPoints={analysis.heatmapPoints || []}
+                    roundReplays={analysis.roundReplays || []}
+                    selectedRound={selectedRoundReplay?.roundNumber ?? null}
+                    onSelectRound={handleSelectRound}
+                    jumpRequest={jumpRequest}
+                    highlightedGrenadeId={activeHighlightedGrenadeId}
+                    onClearHighlightedGrenade={() => {
+                      setHoveredGrenadeId(null);
+                      setPinnedGrenadeId(null);
+                    }}
+                    showBackToMistakes={jumpedFromMistakes}
+                    onBackToMistakes={() => {
+                      setActivePage('mistakes');
+                      setJumpedFromMistakes(false);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+
+                  <UtilityPanel
+                    summary={analysis.summary}
+                    selectedRoundReplay={selectedRoundReplay}
+                    selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
+                    highlightedGrenadeId={activeHighlightedGrenadeId}
+                    onHoverGrenade={setHoveredGrenadeId}
+                    onSelectGrenade={handleSelectGrenade}
+                  />
+                </div>
+
+                <MatchScoreboard
+                  scoreboard={analysis.scoreboard || []}
+                  activeSteamId={analysis.steamId}
+                  teamScore={analysis.teamScore}
+                  opponentScore={analysis.opponentScore}
+                  switchingSteamId={switchingSteamId}
+                  onSwitchPlayer={handleSwitchPlayer}
+                  canSwitch={isMockMode || Boolean(analysis.sessionId)}
                 />
 
                 <div className="dashboard-grid">
@@ -381,49 +465,6 @@ export default function App() {
                   </section>
                 </div>
 
-                <div ref={radarSectionRef}>
-                  <RadarMap
-                    mapName={analysis.mapName}
-                    targetSteamId={analysis.steamId}
-                    radarEvents={analysis.radarEvents || []}
-                    heatmapPoints={analysis.heatmapPoints || []}
-                    roundReplays={analysis.roundReplays || []}
-                    selectedRound={selectedRoundReplay?.roundNumber ?? null}
-                    onSelectRound={handleSelectRound}
-                    jumpRequest={jumpRequest}
-                    highlightedGrenadeId={activeHighlightedGrenadeId}
-                    onClearHighlightedGrenade={() => {
-                      setHoveredGrenadeId(null);
-                      setPinnedGrenadeId(null);
-                    }}
-                    showBackToMistakes={jumpedFromMistakes}
-                    onBackToMistakes={() => {
-                      setActivePage('mistakes');
-                      setJumpedFromMistakes(false);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                  />
-                </div>
-
-                <MatchScoreboard
-                  scoreboard={analysis.scoreboard || []}
-                  activeSteamId={analysis.steamId}
-                  teamScore={analysis.teamScore}
-                  opponentScore={analysis.opponentScore}
-                  switchingSteamId={switchingSteamId}
-                  onSwitchPlayer={handleSwitchPlayer}
-                  canSwitch={isMockMode || Boolean(analysis.sessionId)}
-                />
-
-                <UtilityPanel
-                  summary={analysis.summary}
-                  selectedRoundReplay={selectedRoundReplay}
-                  selectedRoundNumber={selectedRoundReplay?.roundNumber ?? null}
-                  highlightedGrenadeId={activeHighlightedGrenadeId}
-                  onHoverGrenade={setHoveredGrenadeId}
-                  onSelectGrenade={handleSelectGrenade}
-                />
-
                 <RoundsTimeline rounds={analysis.rounds} />
               </>
             ) : (
@@ -440,24 +481,25 @@ export default function App() {
           <section className="panel onboarding-panel">
             <div className="onboarding-grid">
               <div className="onboarding-card">
-                <span className="step-num mono">01</span>
-                <h4>Перетягніть .dem файл</h4>
+                <span className="step-num mono">Valve Premier / MM</span>
+                <h3>Де знайти локальні реплеї</h3>
                 <p>
-                  Оберіть або перетягніть скачаний реплей CS2 до 1 ГБ прямо у браузер — файл обробляється локально та автоматично очищується.
+                  Скачані в CS2 матчі зберігаються у <code className="mono">game/csgo/replays</code> у форматі{' '}
+                  <code className="mono">.dem</code> або <code className="mono">.dem.bz2</code> — просто перетягніть файл вище.
                 </p>
               </div>
               <div className="onboarding-card">
-                <span className="step-num mono">02</span>
-                <h4>Оберіть свій нік зі списку</h4>
+                <span className="step-num mono">FACEIT · Без розпакування</span>
+                <h3>Пряма підтримка .dem.zst</h3>
                 <p>
-                  Список реальних гравців матчу визначається автоматично — достатньо клікнути по своєму ніку без пошуку SteamID64.
+                  Архіви FACEIT розпаковуються на льоту, список реальних гравців матчу визначається автоматично без пошуку SteamID64.
                 </p>
               </div>
               <div className="onboarding-card">
-                <span className="step-num mono">03</span>
-                <h4>2D-реплей + Глибокий розбір помилок</h4>
+                <span className="step-num mono">Офлайн-розбір</span>
+                <h3>2D-реплей + розбір «Ти vs Команда»</h3>
                 <p>
-                  Аналізуйте пораундовий 2D-реплей, 6 категорій особистих помилок (спина, перепік, спрей, анти-еко, TTD) та план тренування.
+                  Переглядайте пораундовий 2D-радар, 6 категорій особистих помилок із переходом за 3с до моменту та перемикайте POV усіх 10 гравців.
                 </p>
               </div>
             </div>

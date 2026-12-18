@@ -202,14 +202,14 @@ export default function MetricCards({ data }) {
   const activeFilterLabel = ECONOMY_FILTERS.find((f) => f.key === economyFilter)?.label || 'Усі раунди';
 
   return (
-    <div className="metrics-wrapper">
-      {/* Economy Buy-Type Quick Filter */}
+    <section className="panel metrics-panel" aria-label="Ключові метрики матчу">
+      {/* Economy Buy-Type Quick Filter integrated inside KPI panel */}
       {rounds.length > 0 && (
         <div className="economy-filter-bar">
           <div className="economy-filter-title">
-            <span className="economy-filter-label">Фільтр економіки раундів:</span>
+            <span className="economy-filter-label">Метрики за типом закупу</span>
             {economyFilter !== 'all' && (
-              <span className="pill pill-crimson mono">
+              <span className="pill pill-muted mono">
                 {activeFilterLabel} · {computed.roundsCount} р.
               </span>
             )}
@@ -247,6 +247,6 @@ export default function MetricCards({ data }) {
           </article>
         ))}
       </div>
-    </div>
+    </section>
   );
 }

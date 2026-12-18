@@ -54,6 +54,8 @@ export default function RoundsTimeline({ rounds = [] }) {
         <div className="filter-tabs" role="tablist" aria-label="Фільтр раундів">
           <button
             type="button"
+            role="tab"
+            aria-selected={filter === 'all'}
             className={`filter-tab ${filter === 'all' ? 'active' : ''}`}
             onClick={() => setFilter('all')}
           >
@@ -61,6 +63,8 @@ export default function RoundsTimeline({ rounds = [] }) {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={filter === 'early'}
             className={`filter-tab danger ${filter === 'early' ? 'active' : ''}`}
             onClick={() => setFilter('early')}
           >
@@ -68,6 +72,8 @@ export default function RoundsTimeline({ rounds = [] }) {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={filter === 'open'}
             className={`filter-tab ${filter === 'open' ? 'active' : ''}`}
             onClick={() => setFilter('open')}
           >
@@ -75,6 +81,8 @@ export default function RoundsTimeline({ rounds = [] }) {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={filter === 'multi'}
             className={`filter-tab ${filter === 'multi' ? 'active' : ''}`}
             onClick={() => setFilter('multi')}
           >
@@ -101,7 +109,7 @@ export default function RoundsTimeline({ rounds = [] }) {
       {filteredRounds.length === 0 ? (
         <div className="empty-state">За обраним фільтром раундів не знайдено.</div>
       ) : (
-        <div className="table-scroll">
+        <div className="table-scroll rounds-table-scroll">
           <table className="rounds-table">
             <thead>
               <tr>
@@ -110,12 +118,22 @@ export default function RoundsTimeline({ rounds = [] }) {
                 <th>Кіли</th>
                 <th>Зброя</th>
                 <th>Перша дія / Смерть</th>
-                <th className="timeline-col-head">Таймлайн раунду (0с — 115с)</th>
+                <th className="timeline-col-head">
+                  <div className="timeline-head-label">Таймлайн раунду</div>
+                  <div className="timeline-ticks timeline-ticks-head mono">
+                    <span>0с</span>
+                    <span>25с</span>
+                    <span>60с</span>
+                    <span>115с</span>
+                  </div>
+                </th>
               </tr>
             </thead>
             <tbody>
               {filteredRounds.map((round) => {
                 const isExpanded = expandedRound === round.roundNumber;
+                const toggleRow = () =>
+                  setExpandedRound(isExpanded ? null : round.roundNumber);
                 const rowClasses = [
                   'round-row',
                   round.isEarlyDeath ? 'early-death-row' : '',
@@ -128,13 +146,22 @@ export default function RoundsTimeline({ rounds = [] }) {
                   <React.Fragment key={round.roundNumber}>
                     <tr
                       className={rowClasses}
-                      onClick={() =>
-                        setExpandedRound(isExpanded ? null : round.roundNumber)
-                      }
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      onClick={toggleRow}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleRow();
+                        }
+                      }}
                       title="Натисніть, щоб розкрити деталі подій у раунді"
                     >
                       <td className="mono">
                         <div className="round-num-cell">
+                          <span className="round-expand-chevron" aria-hidden="true">
+                            {isExpanded ? '▾' : '▸'}
+                          </span>
                           <span className="round-num">R{round.roundNumber}</span>
                           <span className={`side-tag side-${(round.playerSide || '').toLowerCase()}`}>
                             {round.playerSide}
@@ -239,12 +266,6 @@ export default function RoundsTimeline({ rounds = [] }) {
                               title={`${ev.type === 'Kill' ? 'Кіл' : 'Смерть'} на ${formatSec(ev.seconds)} · ${ev.weapon}${ev.headshot ? ' (HS)' : ''}${ev.opponent ? ` vs ${ev.opponent}` : ''}`}
                             />
                           ))}
-                        </div>
-                        <div className="timeline-ticks mono">
-                          <span>0с</span>
-                          <span>25с</span>
-                          <span>60с</span>
-                          <span>115с</span>
                         </div>
                       </td>
                     </tr>

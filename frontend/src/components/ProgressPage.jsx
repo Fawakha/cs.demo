@@ -42,6 +42,16 @@ function formatDateFull(iso) {
   });
 }
 
+function pluralMatchesUk(n) {
+  const abs = Math.abs(Number(n) || 0);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 19) return 'матчів';
+  if (mod10 === 1) return 'матч';
+  if (mod10 >= 2 && mod10 <= 4) return 'матчі';
+  return 'матчів';
+}
+
 export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
   const [realEntries, setRealEntries] = useState([]);
   const [mockEntries, setMockEntries] = useState(() => [...MOCK_MATCH_HISTORY]);
@@ -49,8 +59,15 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [deletingId, setDeletingId] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [selectedMetricKey, setSelectedMetricKey] = useState('adr');
   const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const t = setTimeout(() => setConfirmDeleteId(null), 3500);
+    return () => clearTimeout(t);
+  }, [confirmDeleteId]);
 
   useEffect(() => {
     let active = true;
@@ -155,6 +172,11 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
   }, [entries]);
 
   const handleDelete = async (id) => {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     if (useDemoHistory) {
       setMockEntries((prev) => prev.filter((e) => e.id !== id));
       return;
@@ -170,13 +192,13 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
     }
   };
 
-  // SVG Chart geometry
-  const W = 760;
-  const H = 236;
-  const PAD_L = 48;
+  // SVG Chart geometry (compact 16:4 aspect ratio so KPIs + Chart + Maps fit cleanly)
+  const W = 900;
+  const H = 205;
+  const PAD_L = 46;
   const PAD_R = 22;
-  const PAD_T = 20;
-  const PAD_B = 34;
+  const PAD_T = 18;
+  const PAD_B = 30;
   const innerW = W - PAD_L - PAD_R;
   const innerH = H - PAD_T - PAD_B;
 
@@ -241,16 +263,14 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
     <div className="progress-page-stack">
       {/* Header & Mode Switch */}
       <section className="panel">
-        <div className="panel-header compact">
-          <div>
+        <div className="panel-header compact progress-panel-header">
+          <div className="progress-header-text">
             <div className="radar-title-row">
               <h2 className="panel-title">Мій прогрес та історія матчів</h2>
-              <span className="pill pill-crimson mono">LOCAL HISTORY</span>
               {useDemoHistory && <span className="pill pill-amber mono">DEMO DATA</span>}
             </div>
             <p className="panel-subtitle">
-              Кожна проаналізована демка автоматично зберігається локально у{' '}
-              <code className="mono">%LocalAppData%\CS2DemoPulse\history.json</code> (~1 КБ на матч) для відстеження твого росту.
+              Локальний журнал матчів у <code className="mono">%LocalAppData%\CS2DemoPulse\history.json</code> (~1 КБ на матч).
             </p>
           </div>
 
@@ -335,7 +355,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
         <section className="panel empty-progress-panel">
           <h3>Історія матчів ще порожня</h3>
           <p className="panel-subtitle">
-            Проаналізуйте хоча б одну реальну демку CS2 (`.dem`, `.dem.zst` або `.dem.bz2`), і вона автоматично з’явиться тут із графіками тренду та статистикою по картах.
+            Проаналізуйте хоча б одну реальну демку CS2 (<code className="mono">.dem</code>,{' '}
+            <code className="mono">.dem.zst</code> або <code className="mono">.dem.bz2</code>), і вона автоматично з’явиться тут із графіками тренду та статистикою по картах.
           </p>
           <button
             type="button"
@@ -487,8 +508,14 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     return (
                       <g
                         key={pt.entry.id}
+                        className="trend-dot-group"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${formatMapLabel(pt.entry.mapName)} (${pt.entry.teamScore}:${pt.entry.opponentScore}), ${metricMeta.label}: ${pt.value.toFixed(metricMeta.decimals)}${metricMeta.unit}`}
                         onMouseEnter={() => setHoveredIdx(pt.idx)}
                         onMouseLeave={() => setHoveredIdx(null)}
+                        onFocus={() => setHoveredIdx(pt.idx)}
+                        onBlur={() => setHoveredIdx(null)}
                         style={{ cursor: 'pointer' }}
                       >
                         {isHov && (
@@ -561,7 +588,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     </div>
 
                     <div className="map-stat-meta mono">
-                      <span>{m.matches} матч(ів) ({m.wins}W-{m.losses}L)</span>
+                      <span>{m.matches} {pluralMatchesUk(m.matches)} ({m.wins}W-{m.losses}L)</span>
                     </div>
 
                     <div className="map-stat-metrics">
@@ -639,16 +666,16 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                         <td className="mono tabular">{(e.counterStrafePercent || 0).toFixed(0)}%</td>
                         <td className="display-font tabular strong">{ovr}</td>
                         <td className="mono tabular muted">{e.mistakesCount ?? 0}</td>
-                        <td>
+                        <td className="history-delete-cell">
                           <button
                             type="button"
-                            className="btn-delete-history"
+                            className={`btn-delete-history ${confirmDeleteId === e.id ? 'is-confirming' : ''}`}
                             onClick={() => handleDelete(e.id)}
                             disabled={deletingId === e.id}
-                            title="Видалити запис із історії"
-                            aria-label={`Видалити матч ${formatMapLabel(e.mapName)}`}
+                            title={confirmDeleteId === e.id ? 'Підтвердити видалення запису з історії' : 'Видалити запис із історії'}
+                            aria-label={confirmDeleteId === e.id ? `Підтвердити видалення матчу ${formatMapLabel(e.mapName)}` : `Видалити матч ${formatMapLabel(e.mapName)}`}
                           >
-                            {deletingId === e.id ? '…' : '✕'}
+                            {deletingId === e.id ? '…' : confirmDeleteId === e.id ? 'Так?' : '✕'}
                           </button>
                         </td>
                       </tr>

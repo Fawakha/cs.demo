@@ -75,6 +75,13 @@ export default function MatchScoreboard({
                       onSwitchPlayer(p.steamId);
                     }
                   }}
+                  onKeyDown={(e) => {
+                    if (clickable && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onSwitchPlayer?.(p.steamId);
+                    }
+                  }}
+                  tabIndex={clickable ? 0 : undefined}
                   title={
                     isActive
                       ? `${p.name} — поточний активний гравець`
@@ -86,7 +93,10 @@ export default function MatchScoreboard({
                   <td className="sb-col-player">
                     <div className="sb-player-cell">
                       <span className="sb-player-name">{p.name}</span>
-                      {isActive && <span className="sb-active-pill mono">YOU</span>}
+                      {isActive && <span className="sb-active-pill mono">ВИ</span>}
+                      {clickable && !isSwitchingThis && (
+                        <span className="sb-switch-hint mono" aria-hidden="true">POV →</span>
+                      )}
                       {isSwitchingThis && (
                         <span className="spinner spinner-xs" aria-label="Перемикання..." />
                       )}
@@ -125,7 +135,7 @@ export default function MatchScoreboard({
           </p>
         </div>
         {switchingSteamId && (
-          <div className="sb-switching-badge mono">
+          <div className="sb-switching-badge mono" role="status" aria-live="polite">
             <span className="spinner spinner-xs" aria-hidden="true" />
             <span>Перемикання фокусу...</span>
           </div>

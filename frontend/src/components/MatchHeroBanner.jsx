@@ -148,7 +148,7 @@ export default function MatchHeroBanner({ data, isMockMode }) {
             title="Зберегти кіберспортивну картку матчу (1200×630 PNG)"
           >
             <span aria-hidden="true">{exportDone ? '✓' : '⬇'}</span>
-            <span>
+            <span role="status" aria-live="polite">
               {isExporting
                 ? 'Генерація PNG...'
                 : exportDone

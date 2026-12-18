@@ -230,11 +230,9 @@ export default function PersonalMistakesPage({
       <nav className="subtab-bar" role="tablist" aria-label="Підрозділи глибокого аналізу">
         {SUB_TABS.map((tab) => {
           const badge =
-            tab.key === 'mistakes'
-              ? incidents.length
-              : tab.key === 'gamesense' && econMistakes.length > 0
-                ? econMistakes.length
-                : null;
+            tab.key === 'gamesense' && econMistakes.length > 0
+              ? econMistakes.length
+              : null;
           return (
             <button
               key={tab.key}
@@ -259,10 +257,7 @@ export default function PersonalMistakesPage({
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <div className="radar-title-row">
-                  <h2 className="panel-title">Особистий скіл та баланс сторін</h2>
-                  <span className="pill pill-crimson mono">DEEP PERSONAL AUDIT</span>
-                </div>
+                <h2 className="panel-title">Особистий скіл та баланс сторін</h2>
                 <p className="panel-subtitle">
                   5-осьовий профіль скілу, двостороннє порівняння CT vs T, контр-стрейф, швидкість першого влучання (TTD), клатчі та мультікіли.
                 </p>
@@ -328,27 +323,27 @@ export default function PersonalMistakesPage({
             </div>
           </section>
 
-          {/* 6 Mistake Category Cards */}
+          {/* Unified Mistake Categories + Filterable Incidents Feed */}
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <h3 className="panel-title">6 категорій особистих помилок</h3>
+                <h3 className="panel-title">Особисті помилки та інциденти ({incidents.length})</h3>
                 <p className="panel-subtitle">
-                  Клікніть по будь-якій картці, щоб відфільтрувати відповідні моменти у стрічці нижче.
+                  Оберіть категорію для фільтрації та натисніть кнопку-телепорт, щоб перейти на момент у 2D-радарі (-3с).
                 </p>
               </div>
               {activeFilter !== 'all' && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => setActiveFilter('all')}
                 >
-                  Скинути фільтр ({incidents.length})
+                  Показати всі ({incidents.length})
                 </button>
               )}
             </div>
 
-            <div className="mistake-cat-grid">
+            <div className="mistake-cat-grid" role="group" aria-label="Фільтр категорій помилок">
               {categoryCards.map((card) => {
                 const isActive = activeFilter === card.key;
                 const hasIssues = card.count > 0;
@@ -356,6 +351,7 @@ export default function PersonalMistakesPage({
                   <button
                     key={card.key}
                     type="button"
+                    aria-pressed={isActive}
                     className={[
                       'mistake-cat-card',
                       hasIssues ? `has-${card.accent}` : 'is-clean',
@@ -380,41 +376,11 @@ export default function PersonalMistakesPage({
                 );
               })}
             </div>
-          </section>
 
-          {/* Filterable Incidents Feed */}
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h3 className="panel-title">Стрічка особистих інцидентів</h3>
-                <p className="panel-subtitle">
-                  Натисніть на кнопку-телепорт справа, щоб миттєво перемкнутися на потрібний раунд і секунду 2D-радару.
-                </p>
-              </div>
-
-              <div className="filter-tabs" role="tablist" aria-label="Фільтр категорій помилок">
-                <button
-                  type="button"
-                  className={`filter-tab ${activeFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => setActiveFilter('all')}
-                >
-                  Усі <span className="mono">{incidents.length}</span>
-                </button>
-                {categoryCards.map((c) => (
-                  <button
-                    key={c.key}
-                    type="button"
-                    className={`filter-tab ${activeFilter === c.key ? 'active' : ''}`}
-                    onClick={() => setActiveFilter(c.key)}
-                  >
-                    {c.title.split(' ')[0]} <span className="mono">{c.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <div className="mistakes-feed-divider" />
 
             {filteredIncidents.length === 0 ? (
-              <div className="empty-state">
+              <div className="empty-state compact-empty">
                 У цій категорії помилок не зафіксовано — так тримати!
               </div>
             ) : (
@@ -471,10 +437,7 @@ export default function PersonalMistakesPage({
             <section className="panel training-panel">
               <div className="panel-header compact">
                 <div>
-                  <div className="radar-title-row">
-                    <h3 className="panel-title">План тренування після цього матчу</h3>
-                    <span className="pill pill-crimson mono">AUTO COACH</span>
-                  </div>
+                  <h3 className="panel-title">План тренування після цього матчу</h3>
                   <p className="panel-subtitle">
                     Персональні рекомендації на основі категорій помилок, які спрацювали найчастіше.
                   </p>
@@ -501,10 +464,7 @@ export default function PersonalMistakesPage({
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <div className="radar-title-row">
-                  <h2 className="panel-title">Pre-Aim (Crosshair Placement)</h2>
-                  <span className="pill pill-crimson mono">200MS PRE-CONTACT MEDIAN</span>
-                </div>
+                <h2 className="panel-title">Pre-Aim (Crosshair Placement)</h2>
                 <p className="panel-subtitle">
                   Медіанний 3D-кут між твоїм прицілом за ~200 мс до першого влучання та головою ворога (стійкий до випадкових фліків) із розбивкою по горизонталі (X) і вертикалі (Y).
                 </p>
@@ -566,10 +526,10 @@ export default function PersonalMistakesPage({
                       )}
                     </div>
                     <div className="preaim-gauge-labels mono">
-                      <span>0° (Ідеал)</span>
-                      <span>6° Про</span>
-                      <span>11° Добре</span>
-                      <span>18°+</span>
+                      <span className="pgl-start">0° (Ідеал)</span>
+                      <span className="pgl-mark" style={{ left: '33.3%' }}>6° Про</span>
+                      <span className="pgl-mark" style={{ left: '61.1%' }}>11° Добре</span>
+                      <span className="pgl-end">18°+</span>
                     </div>
                   </div>
                 </div>
@@ -727,20 +687,8 @@ export default function PersonalMistakesPage({
       {/* SUB-TAB 3: Game Sense & Economy Habits */}
       {subTab === 'gamesense' && (
         <>
-          {/* CT vs T Diverging Side Comparison */}
-          <section className="panel">
-            <div className="panel-header compact">
-              <div>
-                <div className="radar-title-row">
-                  <h2 className="panel-title">Порівняння сторін: CT vs T</h2>
-                  <span className="pill pill-crimson mono">SIDE BREAKDOWN</span>
-                </div>
-                <p className="panel-subtitle">
-                  Двосторонній графік ефективності в захисті (CT) та атаці (T): K/D, ADR, Open Duels і виживаність.
-                </p>
-              </div>
-            </div>
-
+          {/* CT vs T Diverging Side Comparison (no redundant outer panel header) */}
+          <section className="panel gamesense-side-panel">
             <SideComparisonChart sideComparison={sideComp} showSummary={true} />
           </section>
 

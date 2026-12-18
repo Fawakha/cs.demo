@@ -51,18 +51,19 @@ export default function AnalysisForm({
   const [playersError, setPlayersError] = useState('');
 
   useEffect(() => {
-    if (activeSteamId && activeSteamId !== steamId) {
+    if (!isMockMode && activeSteamId && activeSteamId !== steamId) {
       setSteamId(activeSteamId);
     }
-  }, [activeSteamId]);
+  }, [activeSteamId, isMockMode]);
 
   useEffect(() => {
+    if (isMockMode) return;
     if (rememberSteamId && steamId.trim()) {
       localStorage.setItem(STEAM_ID_STORAGE_KEY, steamId.trim());
     } else if (!rememberSteamId) {
       localStorage.removeItem(STEAM_ID_STORAGE_KEY);
     }
-  }, [steamId, rememberSteamId]);
+  }, [steamId, rememberSteamId, isMockMode]);
 
   useEffect(() => {
     return () => {
@@ -233,14 +234,8 @@ export default function AnalysisForm({
   const progressPercent = uploadProgress?.percent ?? 0;
   const isParsingPhase = uploadProgress?.phase === 'parsing';
 
-  const displayedPlayers =
-    detectedPlayers.length > 0
-      ? detectedPlayers
-      : !selectedFile && isMockMode && Array.isArray(mockPlayers)
-        ? mockPlayers
-        : [];
-  const displayedMap =
-    detectedPlayers.length > 0 ? detectedMapName : !selectedFile && isMockMode ? mockMapName : '';
+  const displayedPlayers = detectedPlayers;
+  const displayedMap = detectedPlayers.length > 0 ? detectedMapName : '';
 
   return (
     <section className="panel form-panel">
@@ -248,7 +243,8 @@ export default function AnalysisForm({
         <div>
           <h2 className="panel-title">Аналіз демки CS2</h2>
           <p className="panel-subtitle">
-            Перетягніть `.dem`, `.dem.zst` (FACEIT) або `.dem.bz2` (Valve) файл (до 1 ГБ) — розпакування та список гравців підвантажаться автоматично.
+            Перетягніть <code className="mono">.dem</code>, <code className="mono">.dem.zst</code> (FACEIT) або{' '}
+            <code className="mono">.dem.bz2</code> (Valve) файл до 1 ГБ — розпакування та список гравців підвантажаться автоматично.
           </p>
         </div>
         <button
@@ -366,7 +362,7 @@ export default function AnalysisForm({
                 onChange={(e) => setRememberSteamId(e.target.checked)}
                 disabled={isLoading}
               />
-              <span>Зберігати SteamID64 у localStorage</span>
+              <span>Запам’ятати мій SteamID64</span>
             </label>
           </div>
         </div>
@@ -471,7 +467,7 @@ export default function AnalysisForm({
 
           <button
             type="submit"
-            className="btn btn-primary"
+            className={`btn ${selectedFile ? 'btn-primary' : 'btn-pending'}`}
             disabled={isLoading || isScanningPlayers}
           >
             {isLoading ? (

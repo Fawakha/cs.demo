@@ -1469,9 +1469,30 @@ export default function TacticBoard() {
     handlePointerUp();
   };
 
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDeleteStratId, setConfirmDeleteStratId] = useState(null);
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    const t = setTimeout(() => setConfirmClear(false), 3500);
+    return () => clearTimeout(t);
+  }, [confirmClear]);
+
+  useEffect(() => {
+    if (!confirmDeleteStratId) return;
+    const t = setTimeout(() => setConfirmDeleteStratId(null), 3500);
+    return () => clearTimeout(t);
+  }, [confirmDeleteStratId]);
+
   const handleClear = () => {
+    if (elements.length === 0) return;
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
+    setUndoStack((prev) => [...prev, { kind: 'move-snapshot', prevElements: elements }]);
     setElements([]);
-    setUndoStack([]);
     setDraftElement(null);
     setSnapTarget(null);
     setHoverMoveTarget(null);
@@ -1519,6 +1540,11 @@ export default function TacticBoard() {
   };
 
   const handleDeleteStrat = (id) => {
+    if (confirmDeleteStratId !== id) {
+      setConfirmDeleteStratId(id);
+      return;
+    }
+    setConfirmDeleteStratId(null);
     const next = savedStrats.filter((s) => s.id !== id);
     setSavedStrats(next);
     localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
@@ -1548,10 +1574,7 @@ export default function TacticBoard() {
       <section className="panel tactic-panel">
         <div className="panel-header tactic-header">
           <div>
-            <div className="radar-title-row">
-              <h2 className="panel-title">Тактична дошка (Strat Maker)</h2>
-              <span className="pill pill-crimson mono">REAL-TIME EVALUATOR</span>
-            </div>
+            <h2 className="panel-title">Тактична дошка (Strat Maker)</h2>
             <p className="panel-subtitle">{currentToolMeta.hint}</p>
           </div>
 
@@ -1561,7 +1584,10 @@ export default function TacticBoard() {
                 key={m.key}
                 type="button"
                 className={`traj-pill ${mapKey === m.key ? 'active' : ''}`}
-                onClick={() => setMapKey(m.key)}
+                onClick={() => {
+                  setConfirmClear(false);
+                  setMapKey(m.key);
+                }}
               >
                 {m.label}
               </button>
@@ -1569,7 +1595,7 @@ export default function TacticBoard() {
           </div>
         </div>
 
-        {/* Tools Toolbar */}
+        {/* Single-row Tools Toolbar */}
         <div className="tactic-toolbar">
           <div className="side-switch" role="group" aria-label="Сторона">
             <button
@@ -1626,59 +1652,7 @@ export default function TacticBoard() {
               </button>
             ))}
           </div>
-
-          <div className="tactic-actions">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={handleUndo}
-              disabled={elements.length === 0}
-              title="Скасувати останній елемент (Ctrl+Z)"
-            >
-              ↶ Скасувати
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={handleClear}
-              disabled={elements.length === 0}
-            >
-              ✕ Очистити
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleExportPng}
-            >
-              ⬇ Експорт PNG
-            </button>
-          </div>
         </div>
-
-        {activeTool === 'player' && (
-          <div className="role-bar">
-            <span className="role-bar-label">Роль гравця:</span>
-            <div className="role-presets">
-              {ROLE_PRESETS.map((role) => (
-                <button
-                  key={role}
-                  type="button"
-                  className={`traj-pill ${selectedRole === role ? 'active' : ''}`}
-                  onClick={() => setSelectedRole(role)}
-                >
-                  {role}
-                </button>
-              ))}
-            </div>
-            <input
-              type="text"
-              className="input role-input"
-              placeholder="Своя роль..."
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value.slice(0, 14))}
-            />
-          </div>
-        )}
 
         {/* Main 2-column Board: Canvas Left + Real-Time Evaluator Right */}
         <div className="tactic-grid">
@@ -1716,6 +1690,36 @@ export default function TacticBoard() {
             </div>
 
             <div className="save-strat-bar">
+              <div className="tactic-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleUndo}
+                  disabled={elements.length === 0 && undoStack.length === 0}
+                  title="Скасувати останню дію (Ctrl+Z)"
+                >
+                  ↶ Скасувати
+                </button>
+                <span className="tactic-action-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`btn btn-ghost btn-sm ${confirmClear ? 'btn-danger-confirm' : 'btn-danger-subtle'}`}
+                  onClick={handleClear}
+                  disabled={elements.length === 0}
+                  title={confirmClear ? 'Натисніть ще раз, щоб очистити дошку (можна повернути через Ctrl+Z)' : 'Очистити карту'}
+                >
+                  {confirmClear ? 'Підтвердити?' : '✕ Очистити'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleExportPng}
+                  disabled={elements.length === 0}
+                  title="Зберегти поточну схему як PNG"
+                >
+                  ⬇ PNG
+                </button>
+              </div>
               <input
                 type="text"
                 className="input strat-name-input"
@@ -1731,12 +1735,41 @@ export default function TacticBoard() {
               >
                 Зберегти тактику
               </button>
-              {saveNotice && <span className="save-notice mono">{saveNotice}</span>}
+              {saveNotice && (
+                <span className="save-notice mono" role="status" aria-live="polite">
+                  {saveNotice}
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Right Panel: Real-time TacticEvaluator + Saved Strats */}
+          {/* Right Panel: Optional Player Role Picker (zero canvas jump!) + TacticEvaluator + Saved Strats */}
           <aside className="tactic-evaluator-col">
+            {activeTool === 'player' && (
+              <div className="evaluator-card role-sidebar-card">
+                <span className="role-bar-label">Роль гравця на карті</span>
+                <div className="role-presets">
+                  {ROLE_PRESETS.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      className={`traj-pill ${selectedRole === role ? 'active' : ''}`}
+                      onClick={() => setSelectedRole(role)}
+                    >
+                      {role}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  className="input role-input"
+                  placeholder="Своя роль..."
+                  value={selectedRole}
+                  onChange={(e) => setSelectedRole(e.target.value.slice(0, 14))}
+                />
+              </div>
+            )}
+
             <div className="evaluator-card">
               <div className="evaluator-score-head">
                 <div>
@@ -1756,31 +1789,50 @@ export default function TacticBoard() {
                       </span>
                     )}
                   </div>
-                  <div className={`eval-status-badge tone-${evaluation.statusTone}`}>
-                    {evaluation.status}
+                  <div
+                    className={`eval-status-badge tone-${
+                      elements.length === 0 ? 'muted' : evaluation.statusTone
+                    }`}
+                  >
+                    {elements.length === 0 ? 'Порожня схема' : evaluation.status}
                   </div>
                 </div>
-                <div className={`eval-big-score mono tone-text-${evaluation.statusTone}`}>
-                  {evaluation.overallScore}
+                <div
+                  className={`eval-big-score mono ${
+                    elements.length === 0 ? 'muted' : `tone-text-${evaluation.statusTone}`
+                  }`}
+                >
+                  {elements.length === 0 ? '—' : evaluation.overallScore}
                   <small>/100</small>
                 </div>
               </div>
 
               <div className="eval-bars">
                 {scoreBars.map((b) => {
-                  const tone = b.value >= 75 ? 'good' : b.value >= 50 ? 'neutral' : 'danger';
+                  const isEmptyBoard = elements.length === 0;
+                  const tone = isEmptyBoard
+                    ? 'empty'
+                    : b.value >= 75
+                      ? 'good'
+                      : b.value >= 50
+                        ? 'neutral'
+                        : 'danger';
                   return (
                     <div key={b.label} className="skill-bar-item">
                       <div className="skill-bar-top">
                         <span className="skill-bar-label">{b.label}</span>
-                        <span className={`skill-bar-score mono tone-text-${tone}`}>
-                          {b.value}
+                        <span
+                          className={`skill-bar-score mono ${
+                            isEmptyBoard ? 'muted' : `tone-text-${tone}`
+                          }`}
+                        >
+                          {isEmptyBoard ? '—' : b.value}
                         </span>
                       </div>
                       <div className="progress-track">
                         <div
                           className={`progress-fill skill-fill-${tone}`}
-                          style={{ width: `${Math.max(4, b.value)}%` }}
+                          style={{ width: isEmptyBoard ? '0%' : `${Math.max(4, b.value)}%` }}
                         />
                       </div>
                     </div>
@@ -1801,7 +1853,13 @@ export default function TacticBoard() {
 
               {evaluation.cons.length > 0 && (
                 <div className="eval-feedback-group">
-                  <span className="eval-feedback-title text-crimson">Слабкі місця та ризики</span>
+                  <span
+                    className={`eval-feedback-title ${
+                      elements.length === 0 ? 'muted' : 'text-crimson'
+                    }`}
+                  >
+                    {elements.length === 0 ? 'Як почати' : 'Слабкі місця та ризики'}
+                  </span>
                   <ul className="eval-list eval-cons">
                     {evaluation.cons.map((c, i) => (
                       <li key={i}>{c}</li>
@@ -1814,9 +1872,9 @@ export default function TacticBoard() {
             {/* Map-specific tactical nuances & risk zones with interactive canvas pulse highlight */}
             <div className="evaluator-card nuances-card">
               <div className="nuances-head">
-                <h4 className="radar-side-title nuances-title">
+                <h3 className="radar-side-title nuances-title">
                   Нюанси карти та зони ризику
-                </h4>
+                </h3>
                 <span className="pill pill-muted mono">{mapConfig.label}</span>
               </div>
 
@@ -1879,7 +1937,7 @@ export default function TacticBoard() {
 
             {savedStrats.length > 0 && (
               <div className="evaluator-card saved-strats-card">
-                <h4 className="radar-side-title">Збережені тактики ({savedStrats.length})</h4>
+                <h3 className="radar-side-title">Збережені тактики ({savedStrats.length})</h3>
                 <div className="saved-strats-list">
                   {savedStrats.map((s) => (
                     <div key={s.id} className="saved-strat-row">
@@ -1896,12 +1954,12 @@ export default function TacticBoard() {
                       </button>
                       <button
                         type="button"
-                        className="btn-del-strat"
+                        className={`btn-del-strat ${confirmDeleteStratId === s.id ? 'is-confirming' : ''}`}
                         onClick={() => handleDeleteStrat(s.id)}
-                        title="Видалити тактику"
-                        aria-label="Видалити тактику"
+                        title={confirmDeleteStratId === s.id ? 'Підтвердити видалення тактики' : 'Видалити тактику'}
+                        aria-label={confirmDeleteStratId === s.id ? `Підтвердити видалення ${s.name}` : `Видалити тактику ${s.name}`}
                       >
-                        ✕
+                        {confirmDeleteStratId === s.id ? 'Так?' : '✕'}
                       </button>
                     </div>
                   ))}

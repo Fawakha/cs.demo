@@ -22,12 +22,9 @@ export default function YouVsTeamPanel({
 
   return (
     <section className="panel yvt-panel">
-      <div className="panel-header">
+      <div className="panel-header compact">
         <div>
-          <div className="radar-title-row">
-            <h3 className="panel-title">Командний контекст і вердикт матчу</h3>
-            <span className="pill pill-crimson mono">TEAM AUDIT</span>
-          </div>
+          <h3 className="panel-title">Командний контекст і вердикт матчу</h3>
           <p className="panel-subtitle">
             Огляд командних провалів та стислий вердикт. Детальний розбір твоїх 6 категорій помилок і план тренування — на вкладці «Мої помилки та скіл».
           </p>
@@ -36,7 +33,7 @@ export default function YouVsTeamPanel({
         {onOpenPersonalPage && (
           <button
             type="button"
-            className="btn btn-primary btn-compact-cta"
+            className="btn btn-ghost btn-compact-cta"
             onClick={onOpenPersonalPage}
           >
             <span>Мої помилки та скіл ({deepCount}) →</span>
@@ -137,8 +134,8 @@ export default function YouVsTeamPanel({
                   title="Відкрити 2D-реплей за 3 секунди до цієї події"
                 >
                   <div className="incident-top">
-                    <span className="incident-round mono">
-                      Раунд {inc.roundNumber} · {formatClock(inc.timeSeconds)}
+                    <span className={`incident-severity-tag ${inc.severity === 'high' ? 'is-high' : ''}`}>
+                      {inc.severity === 'high' ? 'Критично' : 'Командний провал'}
                     </span>
                     <span className="incident-jump display-font tabular">
                       ▶ R{inc.roundNumber} · {formatClock(inc.timeSeconds)}

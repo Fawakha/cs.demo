@@ -66,6 +66,16 @@ const BUY_TYPE_META = {
   FullBuy: { label: 'FULL BUY', cls: 'buy-full' },
 };
 
+function pluralUk(n, one, few, many) {
+  const abs = Math.abs(Number(n) || 0);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 19) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
 function getBuyTypeMeta(buyType, roundNumber) {
   if (buyType && BUY_TYPE_META[buyType]) return BUY_TYPE_META[buyType];
   if (roundNumber === 1 || roundNumber === 13) return BUY_TYPE_META.Pistol;
@@ -2432,6 +2442,8 @@ export default function RadarMap({
           <div className="mode-switch" role="tablist" aria-label="Режим радару">
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'replay'}
               className={`mode-btn ${viewMode === 'replay' ? 'active' : ''}`}
               onClick={() => setViewMode('replay')}
               disabled={!hasReplayData}
@@ -2440,16 +2452,20 @@ export default function RadarMap({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'heatmap'}
               className={`mode-btn ${viewMode === 'heatmap' ? 'active' : ''}`}
               onClick={() => {
                 setIsPlaying(false);
                 setViewMode('heatmap');
               }}
             >
-              🔥 Теплова карта (Heatmap)
+              🔥 Теплова карта
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'overview'}
               className={`mode-btn ${viewMode === 'overview' ? 'active' : ''}`}
               onClick={() => {
                 setIsPlaying(false);
@@ -2463,108 +2479,82 @@ export default function RadarMap({
       </div>
 
       {viewMode === 'replay' && activeRoundReplay ? (
-        <>
-          <div className="replay-round-bar">
-            <div className="round-nav-group">
-              <button
-                type="button"
-                className="btn-icon-sq"
-                onClick={handlePrevRound}
-                disabled={roundIndex <= 0}
-                aria-label="Попередній раунд"
-              >
-                ◀
-              </button>
-              <select
-                className="round-select mono"
-                value={activeRoundReplay.roundNumber}
-                onChange={(e) => onSelectRound?.(Number(e.target.value))}
-                aria-label="Вибір раунду для 2D-реплею"
-              >
-                {roundReplays.map((r) => {
-                  const bm = getBuyTypeMeta(r.buyType, r.roundNumber);
-                  const bombTag = r.bombState?.defusedTimeSeconds
-                    ? ' · C4 Defused'
-                    : r.bombState?.explodeTimeSeconds
-                      ? ' · C4 Boom'
-                      : r.bombState?.plantTimeSeconds
-                        ? ' · C4 Plant'
-                        : '';
-                  return (
-                    <option key={r.roundNumber} value={r.roundNumber}>
-                      R{r.roundNumber} [{bm.label}] · {r.playerSide} ·{' '}
-                      {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
-                      {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат{bombTag})
-                    </option>
-                  );
-                })}
-              </select>
-              <button
-                type="button"
-                className="btn-icon-sq"
-                onClick={handleNextRound}
-                disabled={roundIndex < 0 || roundIndex >= roundReplays.length - 1}
-                aria-label="Наступний раунд"
-              >
-                ▶
-              </button>
-            </div>
+        <div className="replay-round-bar">
+          <div className="round-nav-group">
+            <button
+              type="button"
+              className="btn-icon-sq"
+              onClick={handlePrevRound}
+              disabled={roundIndex <= 0}
+              aria-label="Попередній раунд"
+            >
+              ◀
+            </button>
+            <select
+              className="round-select mono"
+              value={activeRoundReplay.roundNumber}
+              onChange={(e) => onSelectRound?.(Number(e.target.value))}
+              aria-label="Вибір раунду для 2D-реплею"
+            >
+              {roundReplays.map((r) => {
+                const bm = getBuyTypeMeta(r.buyType, r.roundNumber);
+                const bombTag = r.bombState?.defusedTimeSeconds
+                  ? ' · C4 Defused'
+                  : r.bombState?.explodeTimeSeconds
+                    ? ' · C4 Boom'
+                    : r.bombState?.plantTimeSeconds
+                      ? ' · C4 Plant'
+                      : '';
+                return (
+                  <option key={r.roundNumber} value={r.roundNumber}>
+                    R{r.roundNumber} [{bm.label}] · {r.playerSide} ·{' '}
+                    {r.result === 'Win' ? 'Перемога' : r.result === 'Loss' ? 'Поразка' : r.result} (
+                    {r.kills?.length || 0} кілів, {r.grenades?.length || 0} гранат{bombTag})
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              className="btn-icon-sq"
+              onClick={handleNextRound}
+              disabled={roundIndex < 0 || roundIndex >= roundReplays.length - 1}
+              aria-label="Наступний раунд"
+            >
+              ▶
+            </button>
+          </div>
 
-            <div className="replay-round-badges mono">
-              {activeBuyMeta && (
-                <span
-                  className={`buy-badge ${activeBuyMeta.cls}`}
-                  title={
-                    activeRoundReplay.teamEquipmentValue
-                      ? `Закуп команди: $${activeRoundReplay.teamEquipmentValue.toLocaleString('en-US')} vs Ворог: $${(activeRoundReplay.enemyEquipmentValue || 0).toLocaleString('en-US')}`
-                      : activeBuyMeta.label
-                  }
-                >
-                  {activeBuyMeta.label}
-                </span>
-              )}
-              <span className={`side-tag side-${(activeRoundReplay.playerSide || '').toLowerCase()}`}>
-                ВИ: {activeRoundReplay.playerSide}
-              </span>
+          <div className="replay-round-badges mono">
+            {activeBuyMeta && (
               <span
-                className={`result-badge ${
-                  activeRoundReplay.result === 'Win' ? 'win' : 'loss'
-                }`}
+                className={`buy-badge ${activeBuyMeta.cls}`}
+                title={
+                  activeRoundReplay.teamEquipmentValue
+                    ? `Закуп команди: $${activeRoundReplay.teamEquipmentValue.toLocaleString('en-US')} vs Ворог: $${(activeRoundReplay.enemyEquipmentValue || 0).toLocaleString('en-US')}`
+                    : activeBuyMeta.label
+                }
               >
-                {activeRoundReplay.result === 'Win' ? 'Перемога' : 'Поразка'}
+                {activeBuyMeta.label}
               </span>
-              <span className="alive-counter">
-                <span className="ct-txt">CT {aliveCounts.ct}</span>
-                <span className="muted">vs</span>
-                <span className="t-txt">{aliveCounts.t} T</span>
-              </span>
-            </div>
+            )}
+            <span className={`side-tag side-${(activeRoundReplay.playerSide || '').toLowerCase()}`}>
+              ВИ: {activeRoundReplay.playerSide}
+            </span>
+            <span
+              className={`result-badge ${
+                activeRoundReplay.result === 'Win' ? 'win' : 'loss'
+              }`}
+            >
+              {activeRoundReplay.result === 'Win' ? 'Перемога' : 'Поразка'}
+            </span>
+            <span className="alive-counter">
+              <span className="ct-txt">CT {aliveCounts.ct}</span>
+              <span className="muted">vs</span>
+              <span className="t-txt">{aliveCounts.t} T</span>
+            </span>
           </div>
-
-          <div className="trajectory-toolbar">
-            <label className="traj-toggle">
-              <input
-                type="checkbox"
-                checked={showAllStaticTrajectories}
-                onChange={(e) => setShowAllStaticTrajectories(e.target.checked)}
-              />
-              <span>Показати всі траєкторії раунду статично</span>
-            </label>
-
-            <div className="traj-filter-pills" role="group" aria-label="Фільтр траєкторій гранат">
-              {TRAJECTORY_FILTERS.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  className={`traj-pill ${trajectoryFilter === f.key ? 'active' : ''}`}
-                  onClick={() => setTrajectoryFilter(f.key)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </>
+        </div>
       ) : viewMode === 'heatmap' ? (
         <div className="overview-filter-bar heatmap-filter-bar">
           <div className="filter-tabs" role="tablist" aria-label="Тип подій теплової карти">
@@ -2579,6 +2569,8 @@ export default function RadarMap({
                 <button
                   key={f.key}
                   type="button"
+                  role="tab"
+                  aria-selected={heatmapTypeFilter === f.key}
                   className={`filter-tab ${f.key === 'death' ? 'danger' : f.key === 'kill' ? 'good' : ''} ${
                     heatmapTypeFilter === f.key ? 'active' : ''
                   }`}
@@ -2608,6 +2600,8 @@ export default function RadarMap({
           <div className="filter-tabs" role="tablist" aria-label="Фільтри дуелей">
             <button
               type="button"
+              role="tab"
+              aria-selected={overviewFilter === 'all'}
               className={`filter-tab ${overviewFilter === 'all' ? 'active' : ''}`}
               onClick={() => setOverviewFilter('all')}
             >
@@ -2615,6 +2609,8 @@ export default function RadarMap({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={overviewFilter === 'deaths'}
               className={`filter-tab ${overviewFilter === 'deaths' ? 'active' : ''}`}
               onClick={() => setOverviewFilter('deaths')}
             >
@@ -2622,6 +2618,8 @@ export default function RadarMap({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={overviewFilter === 'earlyDeaths'}
               className={`filter-tab danger ${overviewFilter === 'earlyDeaths' ? 'active' : ''}`}
               onClick={() => setOverviewFilter('earlyDeaths')}
             >
@@ -2629,6 +2627,8 @@ export default function RadarMap({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={overviewFilter === 'kills'}
               className={`filter-tab good ${overviewFilter === 'kills' ? 'active' : ''}`}
               onClick={() => setOverviewFilter('kills')}
             >
@@ -3014,7 +3014,8 @@ export default function RadarMap({
                       className="replay-hotkeys-btn"
                       aria-label="Гарячі клавіші 2D-плеєра"
                     >
-                      ⌨
+                      <span aria-hidden="true">⌨</span>
+                      <span>Клавіші</span>
                     </button>
                     <div className="replay-hotkeys-popover" role="tooltip">
                       <div className="rhp-title display-font">Гарячі клавіші плеєра</div>
@@ -3166,128 +3167,114 @@ export default function RadarMap({
             </div>
           )}
 
-          {/* Ultra-compact horizontal legend strip below player/map */}
-          <div className="compact-legend-strip">
-            {viewMode === 'replay' ? (
-              <>
-                <span className="cl-item"><span className="cl-dot ct-dot" />CT</span>
-                <span className="cl-item"><span className="cl-dot t-dot" />T</span>
-                <span className="cl-item"><span className="cl-dot target-dot" />Ви</span>
-                {lowerLevelZThreshold !== null && !isSplitView && (
-                  <span className="cl-item"><span className="mono">▼</span>Нижній рівень</span>
-                )}
-                {isSplitView && (
-                  <span className="cl-item"><span className="mono">↕</span>Між поверхами</span>
-                )}
-                <span className="cl-sep" />
-                <span className="cl-item"><span className="cl-c4-carry" />C4</span>
-                <span className="cl-item"><span className="cl-c4-defuse" />Дефʼюз</span>
-                <span className="cl-sep" />
-                <span className="cl-item"><span className="cl-line line-smoke" />Smoke</span>
-                <span className="cl-item"><span className="cl-line line-flash" />Flash</span>
-                <span className="cl-item"><span className="cl-line line-molotov" />Molotov</span>
-                <span className="cl-item"><span className="cl-line line-he" />HE</span>
-                <span className="cl-item"><span className="cl-bounce" />Відскік</span>
-              </>
-            ) : viewMode === 'heatmap' ? (
-              <>
-                <span className="cl-item">Низька щільність</span>
-                <span className="heatmap-scale-bar" aria-hidden="true" />
-                <span className="cl-item">Гаряча зона (скупчення)</span>
-                <span className="cl-sep" />
-                <span className="cl-item">Наводь на плями, щоб побачити раунди</span>
-              </>
-            ) : (
-              <>
-                <span className="cl-item"><span className="cl-dot kill" />Кіл (жовтий центр — HS)</span>
-                <span className="cl-item"><span className="cl-dot death" />Смерть</span>
-                <span className="cl-item"><span className="cl-dot early-death" />Рання смерть (&lt;25с)</span>
-                <span className="cl-item"><span className="cl-line line-he" />Вектор дуелі</span>
-              </>
-            )}
-          </div>
         </div>
 
-        {/* Right Column (320px): Live CS2-style Killfeed, Heatmap Hotspots, or Duel Summary */}
+        {/* Right Column (320px): Live CS2-style Killfeed, Trajectory Controls, Legend, Heatmap Hotspots, or Duel Summary */}
         <aside className="radar-sidebar">
           {viewMode === 'replay' && activeRoundReplay ? (
-            <div className="radar-stats-card killfeed-panel">
-              <div className="killfeed-head">
-                <h4 className="radar-side-title killfeed-title">
-                  Кілфід R{activeRoundReplay.roundNumber}
-                </h4>
-                <button
-                  type="button"
-                  className={`live-toggle-btn mono ${liveOnlyKillfeed ? 'active' : ''}`}
-                  onClick={() => setLiveOnlyKillfeed((v) => !v)}
-                  title="Показувати лише вбивства, які вже відбулися до поточного часу"
-                >
-                  ● Тільки live
-                </button>
+            <>
+              <div className="radar-stats-card killfeed-panel">
+                <div className="killfeed-head">
+                  <h4 className="radar-side-title killfeed-title">
+                    Кілфід R{activeRoundReplay.roundNumber}
+                  </h4>
+                  <button
+                    type="button"
+                    className={`live-toggle-btn mono ${liveOnlyKillfeed ? 'active' : ''}`}
+                    onClick={() => setLiveOnlyKillfeed((v) => !v)}
+                    title="Показувати лише вбивства, які вже відбулися до поточного часу"
+                  >
+                    ● Тільки live
+                  </button>
+                </div>
+
+                {visibleKillfeed.length === 0 ? (
+                  <p className="radar-fallback-note">
+                    {liveOnlyKillfeed
+                      ? 'До цього моменту раунду ще не було вбивств.'
+                      : 'У цьому раунді кілів не зафіксовано.'}
+                  </p>
+                ) : (
+                  <div className="replay-killfeed cs2-killfeed">
+                    {visibleKillfeed.map((k, idx) => {
+                      const delta = currentTime - k.timeSeconds;
+                      const happened = delta >= 0;
+                      const isFresh = happened && delta <= KILLFEED_FRESH_WINDOW_SECONDS;
+                      const isTargetInvolved =
+                        k.attackerSteamId === targetSteamId || k.victimSteamId === targetSteamId;
+
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={[
+                            'kf-row',
+                            'cs2-kf-row',
+                            happened ? 'happened' : 'upcoming',
+                            isFresh ? 'fresh-kill' : '',
+                            isTargetInvolved ? 'target-row' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          onClick={() => {
+                            setCurrentTime(Math.max(0, k.timeSeconds - 2.5));
+                            setIsPlaying(true);
+                          }}
+                          title="Перемотати за 2.5с до цього вбивства"
+                        >
+                          <div className="kf-meta-row">
+                            <span className="kf-time mono">{formatClock(k.timeSeconds)}</span>
+                            <div className="kf-badges">
+                              {k.isHeadshot && <span className="kf-hs mono">HS</span>}
+                              {k.isTrade && <span className="kf-tag mono">TRADE</span>}
+                              {k.isFlashAssisted && <span className="kf-flash mono">✦</span>}
+                            </div>
+                          </div>
+
+                          <div className="kf-duel-line">
+                            <span className={`kf-name side-text-${(k.attackerTeam || '').toLowerCase()}`}>
+                              {k.attackerName}
+                            </span>
+                            <span className="kf-weapon mono">{k.weapon}</span>
+                            <span className={`kf-name side-text-${(k.victimTeam || '').toLowerCase()}`}>
+                              {k.victimName}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <p className="killfeed-hint">
+                  Клік по події перемотує реплей за 2.5с до дуелі.
+                </p>
               </div>
 
-              {visibleKillfeed.length === 0 ? (
-                <p className="radar-fallback-note">
-                  {liveOnlyKillfeed
-                    ? 'До цього моменту раунду ще не було вбивств.'
-                    : 'У цьому раунді кілів не зафіксовано.'}
-                </p>
-              ) : (
-                <div className="replay-killfeed cs2-killfeed">
-                  {visibleKillfeed.map((k, idx) => {
-                    const delta = currentTime - k.timeSeconds;
-                    const happened = delta >= 0;
-                    const isFresh = happened && delta <= KILLFEED_FRESH_WINDOW_SECONDS;
-                    const isTargetInvolved =
-                      k.attackerSteamId === targetSteamId || k.victimSteamId === targetSteamId;
-
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        className={[
-                          'kf-row',
-                          'cs2-kf-row',
-                          happened ? 'happened' : 'upcoming',
-                          isFresh ? 'fresh-kill' : '',
-                          isTargetInvolved ? 'target-row' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        onClick={() => {
-                          setCurrentTime(Math.max(0, k.timeSeconds - 2.5));
-                          setIsPlaying(true);
-                        }}
-                        title="Перемотати за 2.5с до цього вбивства"
-                      >
-                        <div className="kf-meta-row">
-                          <span className="kf-time mono">{formatClock(k.timeSeconds)}</span>
-                          <div className="kf-badges">
-                            {k.isHeadshot && <span className="kf-hs mono">HS</span>}
-                            {k.isTrade && <span className="kf-tag mono">TRADE</span>}
-                            {k.isFlashAssisted && <span className="kf-flash mono">✦</span>}
-                          </div>
-                        </div>
-
-                        <div className="kf-duel-line">
-                          <span className={`kf-name side-text-${(k.attackerTeam || '').toLowerCase()}`}>
-                            {k.attackerName}
-                          </span>
-                          <span className="kf-weapon mono">{k.weapon}</span>
-                          <span className={`kf-name side-text-${(k.victimTeam || '').toLowerCase()}`}>
-                            {k.victimName}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+              <div className="radar-stats-card radar-sidebar-controls">
+                <h4 className="radar-side-title">Траєкторії гранат</h4>
+                <label className="traj-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showAllStaticTrajectories}
+                    onChange={(e) => setShowAllStaticTrajectories(e.target.checked)}
+                  />
+                  <span>Усі траєкторії раунду статично</span>
+                </label>
+                <div className="traj-filter-pills" role="group" aria-label="Фільтр траєкторій гранат">
+                  {TRAJECTORY_FILTERS.map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      className={`traj-pill ${trajectoryFilter === f.key ? 'active' : ''}`}
+                      onClick={() => setTrajectoryFilter(f.key)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              <p className="killfeed-hint">
-                Клік по події перемотує реплей за 2.5с до дуелі.
-              </p>
-            </div>
+              </div>
+            </>
           ) : viewMode === 'heatmap' ? (
             <div className="radar-stats-card heatmap-sidebar-card">
               <h4 className="radar-side-title">Аналіз теплової карти</h4>
@@ -3334,10 +3321,10 @@ export default function RadarMap({
                             <span className="hotspot-rank mono">#{idx + 1}</span>
                             <strong className="hotspot-count">
                               {c.deaths > 0 && c.kills === 0
-                                ? `Помер ${c.deaths} раз(и)`
+                                ? `Помер ${c.deaths} ${pluralUk(c.deaths, 'раз', 'рази', 'разів')}`
                                 : c.kills > 0 && c.deaths === 0
-                                  ? `${c.kills} фраг(и)`
-                                  : `${c.total} подій (${c.kills}K / ${c.deaths}D)`}
+                                  ? `${c.kills} ${pluralUk(c.kills, 'фраг', 'фраги', 'фрагів')}`
+                                  : `${c.total} ${pluralUk(c.total, 'подія', 'події', 'подій')} (${c.kills}K / ${c.deaths}D)`}
                             </strong>
                           </div>
                           <span className="hotspot-rounds mono">
@@ -3376,6 +3363,43 @@ export default function RadarMap({
               )}
             </div>
           )}
+
+          {/* Compact Legend Card docked in right sidebar */}
+          <div className="compact-legend-strip radar-sidebar-legend">
+            {viewMode === 'replay' ? (
+              <>
+                <span className="cl-item"><span className="cl-dot ct-dot" />CT</span>
+                <span className="cl-item"><span className="cl-dot t-dot" />T</span>
+                <span className="cl-item"><span className="cl-dot target-dot" />Ви</span>
+                {lowerLevelZThreshold !== null && !isSplitView && (
+                  <span className="cl-item"><span className="mono">▼</span>Нижній рівень</span>
+                )}
+                {isSplitView && (
+                  <span className="cl-item"><span className="mono">↕</span>Між поверхами</span>
+                )}
+                <span className="cl-item"><span className="cl-c4-carry" />C4</span>
+                <span className="cl-item"><span className="cl-c4-defuse" />Дефʼюз</span>
+                <span className="cl-item"><span className="cl-line line-smoke" />Smoke</span>
+                <span className="cl-item"><span className="cl-line line-flash" />Flash</span>
+                <span className="cl-item"><span className="cl-line line-molotov" />Molotov</span>
+                <span className="cl-item"><span className="cl-line line-he" />HE</span>
+                <span className="cl-item"><span className="cl-bounce" />Відскік</span>
+              </>
+            ) : viewMode === 'heatmap' ? (
+              <>
+                <span className="cl-item">Низька щільність</span>
+                <span className="heatmap-scale-bar" aria-hidden="true" />
+                <span className="cl-item">Гаряча зона</span>
+              </>
+            ) : (
+              <>
+                <span className="cl-item"><span className="cl-dot kill" />Кіл (жовтий центр — HS)</span>
+                <span className="cl-item"><span className="cl-dot death" />Смерть</span>
+                <span className="cl-item"><span className="cl-dot early-death" />Рання смерть (&lt;25с)</span>
+                <span className="cl-item"><span className="cl-line line-he" />Вектор дуелі</span>
+              </>
+            )}
+          </div>
         </aside>
       </div>
     </section>

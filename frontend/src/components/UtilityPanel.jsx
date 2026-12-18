@@ -48,11 +48,11 @@ export default function UtilityPanel({
         <div>
           <h3 className="panel-title">Аналітика гранат (Utility) та розмінів</h3>
           <p className="panel-subtitle">
-            Наведіть на гранату, щоб підсвітити її повну траєкторію на 2D-радарі, або клікніть, щоб перемотати на момент кидка.
+            Наведіть на гранату, щоб підсвітити її траєкторію на 2D-радарі вище, або клікніть, щоб перемотати на момент кидка.
           </p>
         </div>
         {selectedRoundNumber && (
-          <span className="pill pill-crimson mono">Раунд {selectedRoundNumber}</span>
+          <span className="pill pill-muted mono">Раунд {selectedRoundNumber}</span>
         )}
       </div>
 
@@ -94,9 +94,11 @@ export default function UtilityPanel({
         <span className="utility-list-title">
           Кинуті гранати у раунді {selectedRoundNumber ?? '—'}
         </span>
-        <div className="filter-tabs">
+        <div className="filter-tabs" role="tablist" aria-label="Фільтр гранат за гравцями">
           <button
             type="button"
+            role="tab"
+            aria-selected={scope === 'all'}
             className={`filter-tab ${scope === 'all' ? 'active' : ''}`}
             onClick={() => setScope('all')}
           >
@@ -104,6 +106,8 @@ export default function UtilityPanel({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={scope === 'player'}
             className={`filter-tab ${scope === 'player' ? 'active' : ''}`}
             onClick={() => setScope('player')}
           >
