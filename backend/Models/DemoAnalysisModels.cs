@@ -57,6 +57,7 @@ public sealed class HeatmapPoint
 {
     public float X { get; set; }
     public float Y { get; set; }
+    public float? Z { get; set; }
     public string Type { get; set; } = string.Empty; // "kill" | "death"
     public string Side { get; set; } = "Unknown";    // "CT" | "T"
     public int RoundNumber { get; set; }
@@ -195,8 +196,10 @@ public sealed class RadarEvent
 {
     public float? AttackerX { get; set; }
     public float? AttackerY { get; set; }
+    public float? AttackerZ { get; set; }
     public float? VictimX { get; set; }
     public float? VictimY { get; set; }
+    public float? VictimZ { get; set; }
     public bool IsPlayerKill { get; set; }
     public bool IsEarlyDeath { get; set; }
     public bool IsHeadshot { get; set; }
@@ -300,6 +303,7 @@ public sealed class RoundBombState
     public double? PlantTimeSeconds { get; set; }
     public float? PlantX { get; set; }
     public float? PlantY { get; set; }
+    public float? PlantZ { get; set; }
     public string? Site { get; set; }
     public string? PlanterSteamId { get; set; }
     public string? PlanterName { get; set; }
@@ -334,6 +338,7 @@ public sealed class ReplayFrame
     public double TimeSeconds { get; set; }
     public float? DroppedBombX { get; set; }
     public float? DroppedBombY { get; set; }
+    public float? DroppedBombZ { get; set; }
     public List<ReplayPlayerState> Players { get; set; } = new();
 }
 
@@ -358,6 +363,7 @@ public sealed class GrenadeTrajectoryPoint
     public double TimeSeconds { get; set; }
     public float X { get; set; }
     public float Y { get; set; }
+    public float? Z { get; set; }
 }
 
 public sealed class GrenadeBouncePoint
@@ -372,6 +378,9 @@ public sealed class RoundGrenadeEvent
     public string Type { get; set; } = string.Empty; // Smoke, Molotov, Flash, HE, Decoy
     public float X { get; set; }
     public float Y { get; set; }
+    public float? Z { get; set; }
+    public float? ThrowZ { get; set; }
+    public float? EndZ { get; set; }
     public double ThrowTimeSeconds { get; set; }
     public double DetonateTimeSeconds { get; set; }
     public double EndTimeSeconds { get; set; }
@@ -402,11 +411,13 @@ public sealed class RoundReplayKill
     public string AttackerTeam { get; set; } = "Unknown";
     public float? AttackerX { get; set; }
     public float? AttackerY { get; set; }
+    public float? AttackerZ { get; set; }
     public string VictimSteamId { get; set; } = string.Empty;
     public string VictimName { get; set; } = string.Empty;
     public string VictimTeam { get; set; } = "Unknown";
     public float? VictimX { get; set; }
     public float? VictimY { get; set; }
+    public float? VictimZ { get; set; }
     public string Weapon { get; set; } = string.Empty;
     public bool IsHeadshot { get; set; }
     public bool IsTrade { get; set; }
@@ -423,6 +434,9 @@ public sealed class AdvancedAnalytics
 public sealed class MechanicsBreakdown
 {
     public double AvgPreAimDegrees { get; set; }
+    public double MedianPreAimDegrees { get; set; }
+    public double MedianPreAimYawDegrees { get; set; }
+    public double MedianPreAimPitchDegrees { get; set; }
     public int PreAimSamples { get; set; }
     public List<AdvancedWeaponStat> WeaponStats { get; set; } = new();
     public DuelDistancesBreakdown DuelDistances { get; set; } = new();

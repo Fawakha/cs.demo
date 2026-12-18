@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MAP_RADAR_CONFIG } from './RadarMap.jsx';
+import { MAP_RADAR_CONFIG, MULTI_LEVEL_MAPS } from './RadarMap.jsx';
 import { evaluateTactic } from '../utils/tacticEvaluator.js';
 
 const CANVAS_SIZE = 1024;
@@ -48,6 +48,7 @@ function getSideColor(side) {
 
 function normalizeElement(el) {
   if (!el || typeof el !== 'object') return el;
+  const floor = el.floor === 'lower' ? 'lower' : 'upper';
   if (el.kind === 'arrow' || el.type === 'arrow') {
     let points = Array.isArray(el.points) && el.points.length >= 2 ? el.points : null;
     if (!points) {
@@ -62,12 +63,13 @@ function normalizeElement(el) {
         ];
       }
     }
-    if (!points) return el;
+    if (!points) return { ...el, floor };
     const normalizedSide = el.side || 'T';
     return {
       id: el.id || `arr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       kind: 'arrow',
       type: 'arrow',
+      floor,
       side: normalizedSide,
       playerId: el.playerId ?? null,
       playerNumber: el.playerNumber ?? null,
@@ -75,7 +77,7 @@ function normalizeElement(el) {
       points: points.map((p) => ({ x: p.x, y: p.y })),
     };
   }
-  return el;
+  return { ...el, floor };
 }
 
 function drawPolylineArrow(ctx, points, color, options = {}) {
@@ -631,6 +633,7 @@ export default function TacticBoard() {
   const saveNoticeTimerRef = useRef(null);
 
   const [mapKey, setMapKey] = useState('de_mirage');
+  const [activeFloor, setActiveFloor] = useState('upper');
   const [side, setSide] = useState('T');
   const [activeTool, setActiveTool] = useState('player');
   const [selectedRole, setSelectedRole] = useState('Entry');
@@ -651,6 +654,23 @@ export default function TacticBoard() {
   }));
 
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || MAP_RADAR_CONFIG.de_mirage;
+  const multiLevelCfg = MULTI_LEVEL_MAPS[mapKey] || null;
+  const currentFloor = multiLevelCfg ? activeFloor : 'upper';
+
+  const visibleElements = useMemo(() => {
+    if (!multiLevelCfg) return elements;
+    return elements.filter((el) => (el.floor === 'lower' ? 'lower' : 'upper') === currentFloor);
+  }, [elements, multiLevelCfg, currentFloor]);
+
+  const floorElementCounts = useMemo(() => {
+    let upper = 0;
+    let lower = 0;
+    for (const el of elements) {
+      if (el.floor === 'lower') lower++;
+      else upper++;
+    }
+    return { upper, lower };
+  }, [elements]);
 
   useEffect(() => {
     const el = canvasWrapRef.current;
@@ -679,12 +699,21 @@ export default function TacticBoard() {
   }, []);
 
   useEffect(() => {
+    setActiveFloor('upper');
     setHoveredNuance(null);
     setSnapTarget(null);
     setHoverMoveTarget(null);
     dragMoveRef.current = null;
     setIsDraggingMove(false);
   }, [mapKey]);
+
+  useEffect(() => {
+    setDraftElement(null);
+    setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
+  }, [activeFloor]);
 
   useEffect(() => {
     if (activeTool !== 'arrow') {
@@ -706,11 +735,14 @@ export default function TacticBoard() {
     img.onerror = () => {
       if (!cancelled) setRadarImg(null);
     };
-    img.src = `/radars/${mapKey}.png`;
+    img.src =
+      multiLevelCfg && currentFloor === 'lower'
+        ? multiLevelCfg.lowerImg
+        : `/radars/${mapKey}.png`;
     return () => {
       cancelled = true;
     };
-  }, [mapKey]);
+  }, [mapKey, currentFloor, multiLevelCfg]);
 
   const handleUndo = () => {
     setDraftElement(null);
@@ -807,7 +839,7 @@ export default function TacticBoard() {
     }
   }, [evaluation.mapNuances, hoveredNuance]);
 
-  const findDraggableTarget = (pt, currentElements = elements) => {
+  const findDraggableTarget = (pt, currentElements = visibleElements) => {
     // 1. Players (highest visual layer)
     let bestPlayer = null;
     let bestPlayerDist = 25;
@@ -894,7 +926,7 @@ export default function TacticBoard() {
     return bestNade;
   };
 
-  const findArrowSnapTarget = (pt, currentElements = elements) => {
+  const findArrowSnapTarget = (pt, currentElements = visibleElements) => {
     // 1. Highest priority: endpoint of any existing movement arrow (within ~22px on screen / 26px canvas)
     let bestArrowSnap = null;
     let bestArrowDist = SNAP_RADIUS_PX;
@@ -972,13 +1004,13 @@ export default function TacticBoard() {
       }
 
       const activePlayerIds = new Set(
-        elements.filter((el) => el.kind === 'player').map((el) => el.id)
+        visibleElements.filter((el) => el.kind === 'player').map((el) => el.id)
       );
 
       const renderList =
         draftElement && draftElement.kind !== 'arrow-extend'
-          ? [...elements, { ...draftElement, _preview: true }]
-          : elements;
+          ? [...visibleElements, { ...draftElement, _preview: true }]
+          : visibleElements;
 
       // 1. Freehand strokes
       for (const el of renderList) {
@@ -1029,7 +1061,7 @@ export default function TacticBoard() {
 
       // 5. Drag-to-Move handles & active hover/drag highlight
       if (activeTool === 'move') {
-        drawMoveHandles(ctx, elements, hoverMoveTarget);
+        drawMoveHandles(ctx, visibleElements, hoverMoveTarget);
       }
 
       // 6. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
@@ -1037,8 +1069,8 @@ export default function TacticBoard() {
         drawSnapIndicator(ctx, snapTarget);
       }
 
-      // 7. Pulsing tactical nuance highlight on top
-      if (hoveredNuance) {
+      // 7. Pulsing tactical nuance highlight on top (only if matching active floor)
+      if (hoveredNuance && (!multiLevelCfg || (hoveredNuance.floor || 'upper') === currentFloor)) {
         const pulse = (Math.sin(timestamp / 220) + 1) / 2;
         drawNuanceHighlight(ctx, hoveredNuance, pulse);
         animId = requestAnimationFrame(drawFrame);
@@ -1050,7 +1082,7 @@ export default function TacticBoard() {
       if (animId !== null) cancelAnimationFrame(animId);
     };
   }, [
-    elements,
+    visibleElements,
     draftElement,
     radarImg,
     mapConfig.scale,
@@ -1059,6 +1091,8 @@ export default function TacticBoard() {
     hoverMoveTarget,
     activeTool,
     canvasMetrics,
+    multiLevelCfg,
+    currentFloor,
   ]);
 
   const getCanvasPoint = (e) => {
@@ -1115,6 +1149,7 @@ export default function TacticBoard() {
       const newPlayer = {
         id: `p-${Date.now()}`,
         kind: 'player',
+        floor: currentFloor,
         side,
         number: nextNum,
         role: selectedRole.trim(),
@@ -1136,6 +1171,7 @@ export default function TacticBoard() {
       setDraftElement({
         id: `pen-${Date.now()}`,
         kind: 'pen',
+        floor: currentFloor,
         color: side === 'CT' ? '#38BDF8' : '#FF2A44',
         points: [pt],
       });
@@ -1150,6 +1186,7 @@ export default function TacticBoard() {
         setDraftElement({
           kind: 'arrow-extend',
           targetArrowId: snap.arrowId,
+          floor: currentFloor,
           side: snap.side,
           color: snap.color,
           playerId: snap.playerId,
@@ -1165,6 +1202,7 @@ export default function TacticBoard() {
           id: `arr-${Date.now()}`,
           kind: 'arrow',
           type: 'arrow',
+          floor: currentFloor,
           side: snap.side,
           color: snap.color,
           playerId: snap.playerId,
@@ -1178,6 +1216,7 @@ export default function TacticBoard() {
         id: `arr-${Date.now()}`,
         kind: 'arrow',
         type: 'arrow',
+        floor: currentFloor,
         side,
         color: getSideColor(side),
         playerId: null,
@@ -1191,6 +1230,7 @@ export default function TacticBoard() {
     setDraftElement({
       id: `nade-${Date.now()}`,
       kind: 'grenade',
+      floor: currentFloor,
       nadeType: activeTool,
       side,
       x1: pt.x,
@@ -1233,7 +1273,10 @@ export default function TacticBoard() {
             // If dragging the origin point (idx 0) away from its bound player, unlink; if dropped on a player, relink
             if (target.pointIndex === 0) {
               const nearPlayer = prev.find(
-                (cand) => cand.kind === 'player' && Math.hypot(cand.x - pt.x, cand.y - pt.y) <= SNAP_RADIUS_PX
+                (cand) =>
+                  cand.kind === 'player' &&
+                  (cand.floor === 'lower' ? 'lower' : 'upper') === currentFloor &&
+                  Math.hypot(cand.x - pt.x, cand.y - pt.y) <= SNAP_RADIUS_PX
               );
               if (nearPlayer) {
                 nextPts[0] = { x: nearPlayer.x, y: nearPlayer.y };
@@ -1545,6 +1588,31 @@ export default function TacticBoard() {
             </button>
           </div>
 
+          {multiLevelCfg && (
+            <div className="tactic-floor-switch" role="group" aria-label="Поверх карти">
+              <button
+                type="button"
+                className={`tactic-floor-btn ${currentFloor === 'upper' ? 'active' : ''}`}
+                onClick={() => setActiveFloor('upper')}
+              >
+                <span>{multiLevelCfg.upperBadge}</span>
+                {floorElementCounts.upper > 0 && (
+                  <span className="tactic-floor-cnt mono">{floorElementCounts.upper}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`tactic-floor-btn ${currentFloor === 'lower' ? 'active' : ''}`}
+                onClick={() => setActiveFloor('lower')}
+              >
+                <span>{multiLevelCfg.lowerBadge}</span>
+                {floorElementCounts.lower > 0 && (
+                  <span className="tactic-floor-cnt mono">{floorElementCounts.lower}</span>
+                )}
+              </button>
+            </div>
+          )}
+
           <div className="tool-pills">
             {TOOLS.map((tool) => (
               <button
@@ -1616,6 +1684,15 @@ export default function TacticBoard() {
         <div className="tactic-grid">
           <div className="tactic-canvas-col">
             <div className="tactic-canvas-wrap" ref={canvasWrapRef}>
+              {multiLevelCfg && (
+                <div
+                  className={`radar-floor-badge ${
+                    currentFloor === 'lower' ? 'floor-lower' : 'floor-upper'
+                  } display-font`}
+                >
+                  {currentFloor === 'lower' ? multiLevelCfg.lowerBadge : multiLevelCfg.upperBadge}
+                </div>
+              )}
               <canvas
                 ref={canvasRef}
                 className="tactic-canvas"
@@ -1663,7 +1740,22 @@ export default function TacticBoard() {
             <div className="evaluator-card">
               <div className="evaluator-score-head">
                 <div>
-                  <span className="yvt-stat-label">Рейтинг тактики</span>
+                  <div className="eval-head-meta">
+                    <span className="yvt-stat-label">Рейтинг тактики</span>
+                    {elements.length > 0 && (
+                      <span
+                        className={`side-tag side-${(evaluation.detectedSide || side).toLowerCase()} mono`}
+                        title={
+                          evaluation.isSideAutoDetected
+                            ? 'Сторону визначено автоматично за більшістю гравців на карті'
+                            : 'Активна сторона панелі'
+                        }
+                      >
+                        {evaluation.isSideAutoDetected ? 'АВТО · ' : ''}
+                        {evaluation.detectedSide || side}
+                      </span>
+                    )}
+                  </div>
                   <div className={`eval-status-badge tone-${evaluation.statusTone}`}>
                     {evaluation.status}
                   </div>
@@ -1747,9 +1839,19 @@ export default function TacticBoard() {
                           key={nuance.id}
                           type="button"
                           className={`nuance-item nuance-${nuance.type} ${isActive ? 'is-active' : ''}`}
-                          onMouseEnter={() => setHoveredNuance(nuance)}
+                          onMouseEnter={() => {
+                            if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
+                              setActiveFloor(nuance.floor);
+                            }
+                            setHoveredNuance(nuance);
+                          }}
                           onMouseLeave={() => setHoveredNuance(null)}
-                          onFocus={() => setHoveredNuance(nuance)}
+                          onFocus={() => {
+                            if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
+                              setActiveFloor(nuance.floor);
+                            }
+                            setHoveredNuance(nuance);
+                          }}
                           onBlur={() => setHoveredNuance(null)}
                         >
                           <div className="nuance-top">
@@ -1757,6 +1859,11 @@ export default function TacticBoard() {
                               {nuance.icon}
                             </span>
                             <strong className="nuance-callout">{nuance.callout}</strong>
+                            {multiLevelCfg && nuance.floor && (
+                              <span className="nuance-floor-tag mono">
+                                {nuance.floor === 'lower' ? 'НИЗ' : 'ВЕРХ'}
+                              </span>
+                            )}
                             <span className={`nuance-badge badge-${nuance.type}`}>
                               {nuance.badge}
                             </span>

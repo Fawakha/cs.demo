@@ -4,15 +4,27 @@ function distPx(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+function closestPointOnSegment(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-4) return Math.hypot(px - x1, py - y1);
+  if (lenSq < 1e-4) return { x: x1, y: y1 };
   const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-  const projX = x1 + t * dx;
-  const projY = y1 + t * dy;
-  return Math.hypot(px - projX, py - projY);
+  return { x: x1 + t * dx, y: y1 + t * dy };
+}
+
+function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+  const proj = closestPointOnSegment(px, py, x1, y1, x2, y2);
+  return Math.hypot(px - proj.x, py - proj.y);
+}
+
+// True geometric segment-circle intersection: does smoke at (cx, cy, radius) block line of sight (ax, ay) -> (bx, by)?
+function segmentIntersectsCircle(ax, ay, bx, by, cx, cy, radius) {
+  return pointToSegmentDist(cx, cy, ax, ay, bx, by) <= radius;
+}
+
+function getElementFloor(el) {
+  return el?.floor === 'lower' ? 'lower' : 'upper';
 }
 
 function ccw(ax, ay, bx, by, cx, cy) {
@@ -80,18 +92,33 @@ function getArrowSegments(arrow) {
   return segs;
 }
 
-function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes, molotovs, hes }) {
+function evaluateMapNuances({
+  mapKey,
+  mapScale = 5.0,
+  effectiveSide = 'T',
+  players,
+  arrows,
+  strokes,
+  smokes,
+  flashes,
+  molotovs,
+  hes,
+}) {
   const mapData = MAP_TACTICS_DATA[mapKey];
   if (!mapData) return [];
 
-  // Build geometric activity segments from EVERY segment of every polyline arrow, pen strokes, and players
+  const smokeRadiusPx = Math.max(24, 144 / Math.max(mapScale, 2));
+
+  // Build floor-tagged geometric activity segments from EVERY segment of every polyline arrow, pen strokes, and players
   const activitySegments = [];
   for (const a of arrows) {
+    const fl = getElementFloor(a);
     for (const seg of getArrowSegments(a)) {
-      activitySegments.push(seg);
+      activitySegments.push({ ...seg, floor: fl });
     }
   }
   for (const s of strokes) {
+    const fl = getElementFloor(s);
     const pts = s.points || [];
     for (let i = 0; i < pts.length - 1; i++) {
       activitySegments.push({
@@ -99,40 +126,56 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
         y1: pts[i].y,
         x2: pts[i + 1].x,
         y2: pts[i + 1].y,
+        floor: fl,
       });
     }
   }
   for (const p of players) {
-    activitySegments.push({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+    activitySegments.push({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, floor: getElementFloor(p) });
   }
 
-  const hasActivityNearPoint = (px, py, radiusPx) =>
-    activitySegments.some((seg) => pointToSegmentDist(px, py, seg.x1, seg.y1, seg.x2, seg.y2) <= radiusPx);
-
-  const hasActivityCrossingLine = (x1, y1, x2, y2, corridorPx) =>
+  const hasActivityNearPoint = (px, py, radiusPx, floor) =>
     activitySegments.some(
-      (seg) => segmentToSegmentDist(seg.x1, seg.y1, seg.x2, seg.y2, x1, y1, x2, y2) <= corridorPx
+      (seg) => seg.floor === floor && pointToSegmentDist(px, py, seg.x1, seg.y1, seg.x2, seg.y2) <= radiusPx
     );
 
   const nuances = [];
   const clearNades = [...molotovs, ...hes];
 
-  // 1. Open Sniper / AWP Sightlines (checked across every route segment!)
-  if (activitySegments.length > 0) {
+  // 1. Open Sniper / AWP Sightlines — true segment-circle LOS intersection!
+  // A smoke counts as blocking ONLY when its radius intersects the actual line of sight (sniper -> exposed route point).
+  if (activitySegments.length > 0 && effectiveSide === 'T') {
     for (const line of mapData.sniperLines || []) {
-      const exposed =
-        hasActivityNearPoint(line.zoneX, line.zoneY, line.radius) ||
-        hasActivityCrossingLine(line.x, line.y, line.zoneX, line.zoneY, line.radius * 0.55);
+      const lineFloor = line.floor === 'lower' ? 'lower' : 'upper';
+      const floorSmokes = smokes.filter((g) => getElementFloor(g) === lineFloor);
+      const floorFlashes = flashes.filter((g) => getElementFloor(g) === lineFloor);
 
-      if (!exposed) continue;
+      // Collect exposed route points that fall inside this sniper's firing zone or cross the sightline corridor
+      const exposedPoints = [];
+      for (const seg of activitySegments) {
+        if (seg.floor !== lineFloor) continue;
+        const nearZone = pointToSegmentDist(line.zoneX, line.zoneY, seg.x1, seg.y1, seg.x2, seg.y2) <= line.radius;
+        const crossesSightline =
+          segmentToSegmentDist(seg.x1, seg.y1, seg.x2, seg.y2, line.x, line.y, line.zoneX, line.zoneY) <=
+          line.radius * 0.55;
+        if (!nearZone && !crossesSightline) continue;
 
-      const blockedBySmoke = smokes.some((g) => {
-        const distToVantage = Math.hypot(g.x2 - line.x, g.y2 - line.y);
-        const distToSightline = pointToSegmentDist(g.x2, g.y2, line.x, line.y, line.zoneX, line.zoneY);
-        return distToVantage <= 82 || distToSightline <= 64;
-      });
+        const closestToZone = closestPointOnSegment(line.zoneX, line.zoneY, seg.x1, seg.y1, seg.x2, seg.y2);
+        exposedPoints.push(closestToZone);
+      }
 
-      const suppressedByFlash = flashes.some((g) => {
+      if (exposedPoints.length === 0) continue;
+
+      // Smoke blocks the sniper ONLY if every exposed route contact point has its sightline (sniper -> point) cut by a smoke circle
+      const blockedBySmoke =
+        floorSmokes.length > 0 &&
+        exposedPoints.every((expPt) =>
+          floorSmokes.some((g) =>
+            segmentIntersectsCircle(line.x, line.y, expPt.x, expPt.y, g.x2, g.y2, smokeRadiusPx * 1.08)
+          )
+        );
+
+      const suppressedByFlash = floorFlashes.some((g) => {
         const distToVantage = Math.hypot(g.x2 - line.x, g.y2 - line.y);
         const distToZone = Math.hypot(g.x2 - line.zoneX, g.y2 - line.zoneY);
         return distToVantage <= 115 || distToZone <= 105;
@@ -142,6 +185,7 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
         nuances.push({
           id: line.id,
           type: 'sniper',
+          floor: lineFloor,
           icon: '👁',
           badge: 'Ризик піку',
           callout: line.name,
@@ -156,22 +200,24 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
       }
     }
 
-    // 2. Unchecked Rat Spots / Close Pockets (checked across every route segment!)
+    // 2. Unchecked Rat Spots / Close Pockets (same floor only!)
     for (const spot of mapData.ratSpots || []) {
-      const routePassesNear = hasActivityNearPoint(spot.x, spot.y, spot.radius + 45);
+      const spotFloor = spot.floor === 'lower' ? 'lower' : 'upper';
+      const routePassesNear = hasActivityNearPoint(spot.x, spot.y, spot.radius + 45, spotFloor);
       if (!routePassesNear) continue;
 
       const clearedByDamageNade = clearNades.some(
-        (g) => Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 26
+        (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 26
       );
       const clearedByFlash = flashes.some(
-        (g) => Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 55
+        (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 55
       );
 
       if (!clearedByDamageNade && !clearedByFlash) {
         nuances.push({
           id: spot.id,
           type: 'rat',
+          floor: spotFloor,
           icon: '🔥',
           badge: 'Потрібен молік',
           callout: spot.name,
@@ -185,15 +231,19 @@ function evaluateMapNuances({ mapKey, players, arrows, strokes, smokes, flashes,
     }
   }
 
-  // 3. Smoke Counter-Play Nuances (triggered when a smoke lands in a key choke)
+  // 3. Smoke Counter-Play Nuances (relevant for both T executes and CT choke/retake smokes!)
   for (const sn of mapData.smokeNuances || []) {
+    const snFloor = sn.floor === 'lower' ? 'lower' : 'upper';
     const smokeMatched = smokes.some(
-      (g) => Math.hypot(g.x2 - sn.x, g.y2 - sn.y) <= Math.max(sn.triggerRadius || 64, 64)
+      (g) =>
+        getElementFloor(g) === snFloor &&
+        Math.hypot(g.x2 - sn.x, g.y2 - sn.y) <= Math.max(sn.triggerRadius || 64, 64)
     );
     if (smokeMatched) {
       nuances.push({
         id: sn.id,
         type: 'smoke',
+        floor: snFloor,
         icon: '🛡',
         badge: 'Нюанс смоку',
         callout: sn.name,
@@ -217,6 +267,14 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
   const strokes = elements.filter((el) => el.kind === 'pen');
   const grenades = elements.filter((el) => el.kind === 'grenade');
 
+  // Auto-detect tactic side by majority of placed players (CT vs T), falling back to toolbar side
+  const ctPlayerCount = players.filter((p) => p.side === 'CT').length;
+  const tPlayerCount = players.filter((p) => p.side === 'T').length;
+  const isSideAutoDetected = ctPlayerCount !== tPlayerCount;
+  const effectiveSide =
+    ctPlayerCount > tPlayerCount ? 'CT' : tPlayerCount > ctPlayerCount ? 'T' : side;
+  const isCT = effectiveSide === 'CT';
+
   const smokes = grenades.filter((g) => g.nadeType === 'smoke');
   const flashes = grenades.filter((g) => g.nadeType === 'flash');
   const molotovs = grenades.filter((g) => g.nadeType === 'molotov');
@@ -228,6 +286,8 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       overallScore: 0,
       status: 'Порожня дошка',
       statusTone: 'muted',
+      detectedSide: effectiveSide,
+      isSideAutoDetected: false,
       scores: {
         utilityBalance: 0,
         spacingTrades: 0,
@@ -243,32 +303,52 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
   const pros = [];
   const cons = [];
 
-  // 1. Utility Balance (0-100)
+  // 1. Utility Balance (0-100) — tailored to CT (stop-push + retake) vs T (execute + isolation)
   let utilityScore = 20;
   const totalNades = grenades.length;
   if (totalNades === 0) {
     utilityScore = 15;
     cons.push(
-      side === 'T'
-        ? '«Сухий вихід» без жодної гранати — захист легко прийме вихід без димів та флешок.'
-        : 'Відсутній захисний utility (дими/моліки для зупинки рашу або флешки під ретейк).'
+      isCT
+        ? 'Відсутній захисний utility — без стоп-смоків, моліків чи флешок важко зупинити швидкий вихід і провести ретейк.'
+        : '«Сухий вихід» без жодної гранати — захист легко прийме атаку без димів та флешок.'
     );
   } else {
     if (smokes.length >= 1 && smokes.length <= 3) {
       utilityScore += 32;
-      pros.push(`Оптимальна кількість димів (${smokes.length}) для відрізання ключових позицій.`);
+      pros.push(
+        isCT
+          ? `Є захисні дими (${smokes.length} Smoke) для гальмування таймінгів атаки або ретейку.`
+          : `Оптимальна кількість димів (${smokes.length}) для відрізання ключових позицій.`
+      );
     } else if (smokes.length >= 4) {
       utilityScore += 14;
-      cons.push(`Перевитрата димів (${smokes.length} смоків одразу) — залишиться мало utility на пост-плент / ретейк.`);
+      cons.push(
+        isCT
+          ? `Забагато ранніх димів одразу (${smokes.length}) — залишитесь без смоків на пізній вихід чи дефʼюз.`
+          : `Перевитрата димів (${smokes.length} смоків одразу) — залишиться мало utility на пост-плент.`
+      );
     } else {
-      cons.push('Немає жодного смоку для ізоляції снайпера або перекриття ротацій.');
+      cons.push(
+        isCT
+          ? 'Додайте хоча б 1–2 смоки для перекриття ключових проходів або ретейку.'
+          : 'Немає жодного смоку для ізоляції снайпера або перекриття ротацій.'
+      );
     }
 
     if (flashes.length >= 1 && flashes.length <= 4) {
       utilityScore += 28;
-      pros.push(`Є світлові гранати (${flashes.length} Flash) для безпечного відкриття дуелей.`);
+      pros.push(
+        isCT
+          ? `Є контр-флешки / ретейк-флешки (${flashes.length} Flash) для збиття темпу атаки.`
+          : `Є світлові гранати (${flashes.length} Flash) для безпечного відкриття дуелей.`
+      );
     } else if (flashes.length === 0) {
-      cons.push('Додайте хоча б 1–2 флешки під вихід або контр-флеш для тіммейтів.');
+      cons.push(
+        isCT
+          ? 'Немає контр-флешок — додайте флеш для опорника або під спільний ретейк.'
+          : 'Додайте хоча б 1–2 флешки під вихід для тіммейтів.'
+      );
     } else {
       utilityScore += 18;
     }
@@ -278,41 +358,64 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       const parts = [];
       if (molotovs.length > 0) parts.push(`${molotovs.length} Molotov`);
       if (hes.length > 0) parts.push(`${hes.length} HE`);
-      pros.push(`Є вибиваючий utility (${parts.join(' + ')}) для зачистки близьких кутів.`);
+      pros.push(
+        isCT
+          ? `Є стоп-утиліті (${parts.join(' + ')}) для зриву швидких виходів та затримки пленту.`
+          : `Є вибиваючий utility (${parts.join(' + ')}) для зачистки близьких кутів.`
+      );
     } else {
-      cons.push('Немає Molotov чи HE — опорники зможуть комфортно сидіти у ключових кутах.');
+      cons.push(
+        isCT
+          ? 'Немає Molotov чи HE — важче зупиняти ранній раш або збивати установку C4.'
+          : 'Немає Molotov чи HE — опорники зможуть комфортно сидіти у ключових кутах.'
+      );
     }
   }
   utilityScore = Math.max(0, Math.min(100, Math.round(utilityScore)));
 
-  // 2. Spacing & Trades (0-100)
+  // 2. Spacing & Trades (0-100) — floor-aware + CT site coverage vs T entry trade spacing
   let spacingScore = 40;
   if (players.length === 0) {
     spacingScore = 20;
-    cons.push('Розставте гравців (1–5), щоб оцінити спейсінг і можливість швидких розмінів.');
+    cons.push(
+      isCT
+        ? 'Розставте гравців захисту (1–5) по плентах, щоб оцінити покриття зон і кросфаєри.'
+        : 'Розставте гравців атаки (1–5), щоб оцінити спейсінг і можливість швидких розмінів.'
+    );
   } else if (players.length === 1) {
     spacingScore = 45;
-    cons.push('Лише 1 гравець на дошці — додайте тіммейтів для оцінки розмінів і спліту.');
+    cons.push(
+      isCT
+        ? 'Лише 1 захисник на дошці — додайте напарників для оцінки покриття плентів і кросфаєрів.'
+        : 'Лише 1 гравець на дошці — додайте тіммейтів для оцінки розмінів і спліту.'
+    );
   } else {
     let bunchedPairs = 0;
     let isolatedPlayers = 0;
     let goodTradePairs = 0;
+    let maxPlayerSpreadUnits = 0;
 
     const bunchedWorldLimit = 230;
     const tradeWorldMax = 950;
 
     for (let i = 0; i < players.length; i++) {
-      let minDistUnits = Infinity;
+      let minSameFloorDist = Infinity;
+      const floorI = getElementFloor(players[i]);
       for (let j = 0; j < players.length; j++) {
         if (i === j) continue;
+        const floorJ = getElementFloor(players[j]);
         const dUnits = distPx(players[i], players[j]) * mapScale;
-        if (dUnits < minDistUnits) minDistUnits = dUnits;
+        if (j > i) {
+          maxPlayerSpreadUnits = Math.max(maxPlayerSpreadUnits, dUnits);
+        }
+        if (floorI !== floorJ) continue;
+        if (dUnits < minSameFloorDist) minSameFloorDist = dUnits;
         if (j > i) {
           if (dUnits < bunchedWorldLimit) bunchedPairs++;
           else if (dUnits <= tradeWorldMax) goodTradePairs++;
         }
       }
-      if (minDistUnits > 1250) {
+      if (minSameFloorDist > (isCT ? 1550 : 1250)) {
         isolatedPlayers++;
       }
     }
@@ -325,24 +428,42 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
         `Гравці стоять занадто купчасто (${bunchedPairs} пар < 230u) — високий ризик зловити подвійний спрей або HE.`
       );
     }
-    if (isolatedPlayers > 0) {
-      spacingScore -= isolatedPlayers * 12;
-      if (isolatedPlayers === 1 && players.length >= 4) {
-        pros.push('Є 1 відокремлений люркер/фланговий гравець — контролює перетяжки.');
+
+    if (isCT) {
+      // For CT defense, covering wide zones (both sites / mid) is GOOD, while stacking everyone tightly in 1 spot is risky
+      const distinctFloors = new Set(players.map(getElementFloor)).size;
+      const hasBroadSiteCoverage = maxPlayerSpreadUnits >= 1350 || distinctFloors > 1;
+      if (players.length >= 4 && !hasBroadSiteCoverage) {
+        spacingScore -= 14;
+        cons.push('Увесь захист стягнутий в одну зону — інший плент залишається без контролю та інфи.');
+      } else if (players.length >= 3 && hasBroadSiteCoverage && bunchedPairs === 0) {
         spacingScore += 8;
-      } else {
-        cons.push(
-          `${isolatedPlayers} гравці(в) занадто далеко від команди (>1250u) — у разі контакту їх нікому буде розміняти.`
-        );
+        pros.push('Збалансоване покриття плентів CT із комфортною дистанцією для швидкої ротації та кросфаєру.');
       }
-    }
-    if (bunchedPairs === 0 && isolatedPlayers <= 1 && players.length >= 3) {
-      pros.push('Хороший спейсінг гравців: комфортна дистанція для швидких розмінів без купчастості.');
+      if (goodTradePairs === 0 && players.length >= 3) {
+        spacingScore -= 8;
+        cons.push('Опорники занадто розкидані — додайте хоча б одну пару в кросфаєрі (≤ 950u) на ключовому пленті.');
+      }
+    } else {
+      if (isolatedPlayers > 0) {
+        spacingScore -= isolatedPlayers * 12;
+        if (isolatedPlayers === 1 && players.length >= 4) {
+          pros.push('Є 1 відокремлений люркер/фланговий гравець — контролює перетяжки.');
+          spacingScore += 8;
+        } else {
+          cons.push(
+            `${isolatedPlayers} гравці(в) занадто далеко від команди (>1250u) — у разі контакту їх нікому буде розміняти.`
+          );
+        }
+      }
+      if (bunchedPairs === 0 && isolatedPlayers <= 1 && players.length >= 3) {
+        pros.push('Хороший спейсінг гравців: комфортна дистанція для швидких розмінів без купчастості.');
+      }
     }
   }
   spacingScore = Math.max(0, Math.min(100, Math.round(spacingScore)));
 
-  // 3. Variety / Split / Fake / Rotation (full multi-segment polyline analysis!)
+  // 3. Variety / Split / Crossfire / Rotation (full multi-segment polyline analysis!)
   let varietyScore = 30;
   const routeProfiles = arrows
     .map((a) => {
@@ -369,6 +490,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       }
 
       return {
+        floor: getElementFloor(a),
         points: pts,
         segments: segs,
         origin: pts[0],
@@ -383,8 +505,12 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     .filter(Boolean);
 
   if (routeProfiles.length === 0 && strokes.length === 0) {
-    varietyScore = players.length >= 4 ? 50 : 25;
-    cons.push('Намалюйте стрілки руху, щоб задати напрямок виходу, спліту або перетяжок.');
+    varietyScore = players.length >= 4 ? (isCT ? 62 : 50) : 25;
+    cons.push(
+      isCT
+        ? 'Намалюйте лінії прицілу/кросфаєрів або маршрути ротації й ретейку CT.'
+        : 'Намалюйте стрілки руху, щоб задати напрямок виходу, спліту або перетяжок.'
+    );
   } else {
     let maxFinalAngleDiff = 0;
     let maxInitialAngleDiff = 0;
@@ -406,7 +532,6 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
         maxOriginSpreadUnits = Math.max(maxOriginSpreadUnits, originSpread);
         maxDestSpreadUnits = Math.max(maxDestSpreadUnits, destDist);
 
-        // Two routes approaching a shared target zone from different angles/lanes = true split execute!
         if (destDist <= 1050 && (finalDiff >= 35 || originSpread >= 680)) {
           hasConvergingSplit = true;
         }
@@ -435,44 +560,56 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     if (hasConvergingSplit) {
       varietyScore = 92 + (turningRoutesCount > 0 ? 8 : routeProfiles.length >= 3 ? 6 : 0);
       pros.push(
-        side === 'T'
-          ? 'Чіткий спліт-вихід: маршрути сходяться у спільну зону з різних напрямків, розриваючи приціл захисту.'
-          : 'Сильний перехресний сетап захисту з підстраховкою з різних кутів.'
+        isCT
+          ? 'Сильний кросфаєр / синхронний ретейк із різних кутів — атака змушена перевіряти два вектори одночасно.'
+          : 'Чіткий спліт-вихід: маршрути сходяться у спільну зону з різних напрямків, розриваючи приціл захисту.'
       );
     } else if (hasWideSplit) {
       varietyScore = 84 + (turningRoutesCount > 0 ? 10 : routeProfiles.length >= 3 ? 8 : 0);
       pros.push(
-        side === 'T'
-          ? 'Варіативна атака (спліт / контроль карти з 2+ напрямків) — розтягує захист.'
-          : 'Гнучкий сетап захисту з контролем різних напрямків і ліній перетяжки.'
+        isCT
+          ? 'Гнучкий сетап захисту з контролем ключових напрямків і швидкими лініями ротації.'
+          : 'Варіативна атака (спліт / контроль карти з 2+ напрямків) — розтягує захист.'
       );
     } else if (turningRoutesCount > 0) {
       varietyScore = routeProfiles.length >= 2 ? 78 : 70;
       pros.push(
-        'Є багатоетапний маршрут із поворотом/ротацією (фейк або зміна вектора) — ускладнює читання тактики.'
+        isCT
+          ? 'Продумані маршрути відкату/ротації CT — гравці можуть безпечно змінювати позицію після контакту.'
+          : 'Є багатоетапний маршрут із поворотом/ротацією (фейк або зміна вектора) — ускладнює читання тактики.'
       );
     } else if (routeProfiles.length >= 2) {
       varietyScore = 54;
       cons.push(
-        side === 'T'
-          ? 'Усі стрілки ведуть в один вузький прохід — додайте спліт через мід, поворот маршруту або люрк.'
-          : 'Занадто лінійна розстановка — додайте альтернативний кут або кросфаєр.'
+        isCT
+          ? 'Занадто лінійна оборона — додайте перехресний кут (кросфаєр) або маршрут підстраховки.'
+          : 'Усі стрілки ведуть в один вузький прохід — додайте спліт через мід, поворот маршруту або люрк.'
       );
     } else {
       varietyScore = 48;
       if (strokes.length > 0) varietyScore += 12;
-      cons.push('Лише один прямий вектор руху — додайте 2-й напрямок або продовжіть маршрут поворотом.');
+      cons.push(
+        isCT
+          ? 'Лише один вектор контролю — додайте 2-й кут кросфаєру або лінію ретейку.'
+          : 'Лише один прямий вектор руху — додайте 2-й напрямок або продовжіть маршрут поворотом.'
+      );
     }
 
     if (turningRoutesCount > 0 && (hasConvergingSplit || hasWideSplit)) {
-      pros.push('Багатоетапні маршрути з поворотами додають гнучкості (ротації / фейк-тиск).');
+      pros.push(
+        isCT
+          ? 'Багатоетапні лінії ротації дають захисникам готові шляхи відходу та ретейку.'
+          : 'Багатоетапні маршрути з поворотами додають гнучкості (ротації / фейк-тиск).'
+      );
     }
   }
   varietyScore = Math.max(0, Math.min(100, Math.round(varietyScore)));
 
-  // 4. Map-specific Tactical Nuances & Risk Zones (checks EVERY route segment)
+  // 4. Map-specific Tactical Nuances & Risk Zones (floor-aware + true LOS smoke intersection)
   const mapNuances = evaluateMapNuances({
     mapKey,
+    mapScale,
+    effectiveSide,
     players,
     arrows,
     strokes,
@@ -482,10 +619,12 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     hes,
   });
 
-  // 5. Execute Support (check utility coverage across ALL segments of every route!)
+  // 5. Execute / Retake Support (floor-aware utility coverage across ALL segments of every route!)
   let supportScore = 25;
   const supportNades = [...flashes, ...molotovs, ...smokes, ...hes];
-  const allRouteSegments = routeProfiles.flatMap((r) => r.segments);
+  const allRouteSegments = routeProfiles.flatMap((r) =>
+    r.segments.map((s) => ({ ...s, floor: r.floor }))
+  );
 
   if (supportNades.length === 0) {
     supportScore = 15;
@@ -495,7 +634,15 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     const segmentsToCheck =
       allRouteSegments.length > 0
         ? allRouteSegments
-        : players.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, stageIndex: 0, isLastStage: true }));
+        : players.map((p) => ({
+            x1: p.x,
+            y1: p.y,
+            x2: p.x,
+            y2: p.y,
+            floor: getElementFloor(p),
+            stageIndex: 0,
+            isLastStage: true,
+          }));
 
     const supportRadiusPx = 1150 / Math.max(mapScale, 2);
     let supportedSegments = 0;
@@ -503,6 +650,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
 
     for (const seg of segmentsToCheck) {
       const hasNearbySupport = supportNades.some((g) => {
+        if (getElementFloor(g) !== seg.floor) return false;
         const d = pointToSegmentDist(g.x2, g.y2, seg.x1, seg.y1, seg.x2, seg.y2);
         return d <= supportRadiusPx;
       });
@@ -517,13 +665,23 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     supportScore = Math.round(28 + ratio * 52 + (flashes.length > 0 ? 12 : 0) + (molotovs.length > 0 ? 8 : 0));
 
     if (ratio >= 0.7 && flashes.length > 0 && unsupportedFinalLegs === 0) {
-      pros.push('Усі етапи маршрутів підтримані флешками та гранатами у зоні контакту.');
+      pros.push(
+        isCT
+          ? 'Ключові зони захисту та лінії ретейку прикриті контр-флешками й стоп-утиліті.'
+          : 'Усі етапи маршрутів підтримані флешками та гранатами у зоні контакту.'
+      );
     } else if (unsupportedFinalLegs > 0) {
       cons.push(
-        'Фінальний етап продовженого маршруту йде без підтримки гранат — додайте флеш чи молік у кінцеву зону виходу.'
+        isCT
+          ? 'Фінальна фаза ретейку/ротації йде без гранат — додайте ретейк-флеш або смок на дефʼюз.'
+          : 'Фінальний етап продовженого маршруту йде без підтримки гранат — додайте флеш чи молік у кінцеву зону виходу.'
       );
     } else if (ratio < 0.5) {
-      cons.push('Гранати приземляються далеко від маршрутів гравців — синхронізуйте флешки/моліки з лінією виходу.');
+      cons.push(
+        isCT
+          ? 'Захисні гранати приземляються далеко від позицій опорників — привʼяжіть утиліті до точок контакту.'
+          : 'Гранати приземляються далеко від маршрутів гравців — синхронізуйте флешки/моліки з лінією виходу.'
+      );
     }
   }
 
@@ -551,6 +709,8 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     overallScore,
     status,
     statusTone,
+    detectedSide: effectiveSide,
+    isSideAutoDetected,
     scores: {
       utilityBalance: utilityScore,
       spacingTrades: spacingScore,

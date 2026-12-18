@@ -939,9 +939,12 @@ function interpolateTrack(track, time) {
     if (time >= a.t && time <= b.t) {
       const ratio = (time - a.t) / Math.max(0.001, b.t - a.t);
       let dYaw = ((b.yaw - a.yaw + 540) % 360) - 180;
+      const az = a.z ?? -160;
+      const bz = b.z ?? -160;
       return {
         x: Math.round(a.x + (b.x - a.x) * ratio),
         y: Math.round(a.y + (b.y - a.y) * ratio),
+        z: Math.round(az + (bz - az) * ratio),
         yaw: Math.round((a.yaw + dYaw * ratio) * 10) / 10,
         hp: ratio < 0.5 ? a.hp : b.hp,
         weapon: ratio < 0.5 ? a.weapon : b.weapon,
@@ -973,6 +976,7 @@ function generateFrames(duration, actorConfigs, bombOptions = null) {
         team: actor.team,
         x: state.x,
         y: state.y,
+        z: state.z ?? -160,
         yaw: state.yaw,
         hp: state.hp,
         isAlive: true,
@@ -984,12 +988,14 @@ function generateFrames(duration, actorConfigs, bombOptions = null) {
 
     let droppedBombX = null;
     let droppedBombY = null;
+    let droppedBombZ = null;
     if (!isPlanted && carrierDeath != null && t >= carrierDeath && dropPos) {
       droppedBombX = dropPos.x;
       droppedBombY = dropPos.y;
+      droppedBombZ = dropPos.z ?? -168;
     }
 
-    frames.push({ timeSeconds: t, droppedBombX, droppedBombY, players });
+    frames.push({ timeSeconds: t, droppedBombX, droppedBombY, droppedBombZ, players });
   }
   return frames;
 }
@@ -1836,12 +1842,36 @@ MOCK_DEMO_ANALYSIS.rounds.forEach((r) => {
   r.enemyEquipmentValue = econ.enemyEq;
 });
 
+MOCK_DEMO_ANALYSIS.radarEvents.forEach((ev) => {
+  if (ev.attackerX != null && ev.attackerZ == null) ev.attackerZ = -160;
+  if (ev.victimX != null && ev.victimZ == null) ev.victimZ = -160;
+});
+
+MOCK_DEMO_ANALYSIS.roundReplays.forEach((rr) => {
+  if (rr.bombState && rr.bombState.plantX != null && rr.bombState.plantZ == null) {
+    rr.bombState.plantZ = -168;
+  }
+  (rr.grenades || []).forEach((g) => {
+    if (g.z == null) g.z = -155;
+    if (g.throwZ == null) g.throwZ = -140;
+    if (g.endZ == null) g.endZ = -155;
+    (g.trajectory || []).forEach((tp) => {
+      if (tp.z == null) tp.z = -120;
+    });
+  });
+  (rr.kills || []).forEach((k) => {
+    if (k.attackerX != null && k.attackerZ == null) k.attackerZ = -160;
+    if (k.victimX != null && k.victimZ == null) k.victimZ = -160;
+  });
+});
+
 MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents
   .map((ev) => {
     if (ev.isPlayerKill && ev.attackerX != null && ev.attackerY != null) {
       return {
         x: ev.attackerX,
         y: ev.attackerY,
+        z: ev.attackerZ ?? -160,
         type: 'kill',
         side: ev.playerSide || 'CT',
         roundNumber: ev.roundNumber,
@@ -1851,6 +1881,7 @@ MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents
       return {
         x: ev.victimX,
         y: ev.victimY,
+        z: ev.victimZ ?? -160,
         type: 'death',
         side: ev.playerSide || 'CT',
         roundNumber: ev.roundNumber,
@@ -1864,6 +1895,9 @@ MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents
 MOCK_DEMO_ANALYSIS.advancedAnalytics = {
   mechanicsBreakdown: {
     avgPreAimDegrees: 7.4,
+    medianPreAimDegrees: 6.2,
+    medianPreAimYawDegrees: 5.4,
+    medianPreAimPitchDegrees: 2.3,
     preAimSamples: 29,
     weaponStats: [
       {
@@ -2055,7 +2089,7 @@ function buildSkillBreakdown({
       { label: 'HS%', value: `${hsPct.toFixed(1)}%`, tone: hsPct >= 50 ? 'good' : hsPct >= 35 ? 'warning' : 'danger' },
       { label: 'Counter-Strafe%', value: `${csPct.toFixed(1)}%`, tone: csPct >= 80 ? 'good' : csPct >= 65 ? 'warning' : 'danger' },
       { label: 'ADR', value: `${adr.toFixed(1)}`, tone: adr >= 85 ? 'good' : adr >= 68 ? 'warning' : 'danger' },
-      { label: 'Pre-Aim°', value: `${preAimDeg.toFixed(1)}°`, tone: preAimDeg < 6 ? 'good' : preAimDeg <= 11 ? 'warning' : 'danger' },
+      { label: 'Pre-Aim° (мед.)', value: `${preAimDeg.toFixed(1)}°`, tone: preAimDeg < 6 ? 'good' : preAimDeg <= 11 ? 'warning' : 'danger' },
     ],
     positioning: [
       { label: 'Виживаність%', value: `${survivalPct.toFixed(1)}%`, tone: survivalPct >= 38 ? 'good' : survivalPct >= 26 ? 'warning' : 'danger' },
@@ -2089,7 +2123,7 @@ MOCK_DEMO_ANALYSIS.personalAnalysis.skillProfile.breakdown = buildSkillBreakdown
   hsPct: 54.2,
   csPct: 81.4,
   adr: 97.0,
-  preAimDeg: 7.4,
+  preAimDeg: 6.2,
   survivalPct: 30.4,
   dryEarly: 1,
   overpeeks: 2,
@@ -2132,6 +2166,9 @@ export function buildMockAnalysisForPlayer(steamId) {
 
   const csPct = Math.max(62, Math.min(91, Math.round((66 + row.rating * 15) * 10) / 10));
   const preAimDeg = Math.max(4.8, Math.min(13.5, Math.round((13.4 - row.rating * 4.2) * 10) / 10));
+  const medianPreAimDeg = Math.max(4.1, Math.round((preAimDeg * 0.84) * 10) / 10);
+  const medianPreAimYaw = Math.max(3.2, Math.round((medianPreAimDeg * 0.85) * 10) / 10);
+  const medianPreAimPitch = Math.max(1.4, Math.round((medianPreAimDeg * 0.36) * 10) / 10);
   const openK = Math.max(1, Math.round(row.kills / 5.5));
   const openD = Math.max(1, Math.round(row.deaths / 5.2));
   const openWr = Math.round((openK / Math.max(1, openK + openD)) * 1000) / 10;
@@ -2207,7 +2244,7 @@ export function buildMockAnalysisForPlayer(steamId) {
           hsPct: row.hsPercent,
           csPct,
           adr: row.adr,
-          preAimDeg,
+          preAimDeg: medianPreAimDeg,
           survivalPct,
           dryEarly,
           overpeeks,
@@ -2235,6 +2272,9 @@ export function buildMockAnalysisForPlayer(steamId) {
       mechanicsBreakdown: {
         ...MOCK_DEMO_ANALYSIS.advancedAnalytics.mechanicsBreakdown,
         avgPreAimDegrees: preAimDeg,
+        medianPreAimDegrees: medianPreAimDeg,
+        medianPreAimYawDegrees: medianPreAimYaw,
+        medianPreAimPitchDegrees: medianPreAimPitch,
       },
       gameSenseAnalytics: {
         ...MOCK_DEMO_ANALYSIS.advancedAnalytics.gameSenseAnalytics,

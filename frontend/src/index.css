@@ -1,7 +1,9 @@
 :root {
+  color-scheme: dark;
   --bg-base: #08090d;
   --bg-inset: #0c0e15;
   --bg-surface: #101219;
+  --bg-subsurface: #151923;
   --bg-elevated: #171b26;
   --bg-hover: #1e2332;
 
@@ -11,8 +13,8 @@
   --border-crimson: rgba(255, 42, 68, 0.45);
 
   --text-primary: #f8fafc;
-  --text-secondary: #9aa4b6;
-  --text-muted: #647087;
+  --text-secondary: #8b95a5;
+  --text-muted: #64748b;
 
   --accent-crimson: #e11d48;
   --accent-red: #ff2a44;
@@ -6503,5 +6505,491 @@ body {
 
   .progress-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================================
+   v2.2.0 Visual Polish: De-cluttered Tonal Hierarchy, Custom Dark Controls,
+   Pre-Aim X/Y Breakdown, Calm Empty States & Two-Floor Split View (Nuke/Vertigo)
+   ============================================================================ */
+
+/* 1. Typography Discipline: Inter for Ukrainian prose & titles; Chakra Petch strictly for numbers, scores & compact badges */
+.panel-title,
+.header-nav-btn,
+.deep-inc-title,
+.mistake-cat-title,
+.viz-card-title,
+.sb-team-title,
+.distance-title,
+.radar-side-title,
+.subtab-btn {
+  font-family: var(--font-body);
+  letter-spacing: -0.01em;
+}
+
+.panel-title {
+  font-weight: 700;
+}
+
+.header-nav-btn {
+  font-weight: 600;
+}
+
+/* 2. Reduce visual noise & "boxes inside boxes":
+      Outer .panel holds the glass border; inner cards separate via soft tone shift (#101219 -> #151923) */
+.viz-card,
+.yvt-stat-box,
+.preaim-card,
+.kast-hero-card,
+.postplant-card,
+.distance-card,
+.map-stat-card,
+.radar-stats-card,
+.evaluator-card,
+.sb-team-card,
+.training-item,
+.players-detector {
+  background: var(--bg-subsurface);
+  border-color: rgba(255, 255, 255, 0.03);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.mistake-cat-card {
+  background: var(--bg-subsurface);
+  border-color: rgba(255, 255, 255, 0.035);
+  box-shadow: none;
+}
+
+.mistake-cat-card:hover {
+  background: #1a1f2d;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.mistake-cat-card.active {
+  border-color: rgba(255, 42, 68, 0.58);
+  background: rgba(255, 42, 68, 0.09);
+}
+
+/* Equalized card height in 2-column mistakes & economy grids */
+.deep-incidents-grid {
+  align-items: stretch;
+}
+
+.deep-incident-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-subsurface);
+  border-top: 1px solid rgba(255, 255, 255, 0.03);
+  border-right: 1px solid rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+
+.deep-incident-card:hover {
+  background: #1a1f2d;
+}
+
+.deep-inc-main {
+  flex: 1;
+  align-items: flex-start;
+}
+
+.deep-inc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.deep-inc-details {
+  font-family: var(--font-body);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Calm cool-gray secondary text & muted neutral icons (reserve #FF2A44 for primary CTAs, active tabs & critical mistakes) */
+.subtab-icon {
+  color: var(--text-muted);
+  transition: color 0.14s ease;
+}
+
+.subtab-btn.active .subtab-icon {
+  color: #ff2a44;
+}
+
+.radar-panel .pill-crimson,
+.tactic-panel .pill-crimson,
+.mistakes-page-stack .pill-crimson {
+  background: rgba(148, 163, 184, 0.09);
+  border-color: rgba(148, 163, 184, 0.16);
+  color: var(--text-secondary);
+}
+
+/* Preserve bright crimson on actual high-severity mistake pills */
+.deep-inc-badges .pill-crimson {
+  background: rgba(255, 42, 68, 0.15);
+  border-color: rgba(255, 42, 68, 0.42);
+  color: #fda4af;
+}
+
+/* 3. Calm Empty States & Pre-Aim X/Y Strip */
+.preaim-xy-strip {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.preaim-xy-item {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(8, 9, 13, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.preaim-xy-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.preaim-xy-item strong {
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.calm-empty-val,
+.yvt-stat-val-calm {
+  display: block;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 4px 0 2px;
+}
+
+.yvt-stat-val-clean {
+  display: block;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: #34d399;
+  margin: 4px 0 2px;
+}
+
+.calm-inline-note {
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.calm-clean-note {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #34d399;
+}
+
+/* 4. Custom Dark Tactical Graphite Native Controls (<select>, <input type="checkbox">, <input type="range">) */
+select,
+.round-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-subsurface);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--radius-sm);
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' stroke='%238b95a5' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+select:hover,
+.round-select:hover {
+  background-color: #1a1f2d;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+select:focus-visible,
+.round-select:focus-visible {
+  outline: none;
+  border-color: rgba(255, 42, 68, 0.7);
+  box-shadow: 0 0 0 3px rgba(255, 42, 68, 0.14);
+}
+
+select option {
+  background-color: #101219;
+  color: #f8fafc;
+}
+
+input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background-color: #0c0e15;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+input[type='checkbox']:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+input[type='checkbox']:checked {
+  background-color: #ff2a44;
+  border-color: #ff2a44;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.2 6.2L4.9 8.9L9.8 3.2' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  box-shadow: 0 0 10px rgba(255, 42, 68, 0.35);
+}
+
+input[type='checkbox']:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(255, 42, 68, 0.22);
+}
+
+input[type='range'].replay-scrubber {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    #ff2a44 0%,
+    #ff2a44 var(--scrub-pct, 0%),
+    rgba(255, 255, 255, 0.11) var(--scrub-pct, 0%),
+    rgba(255, 255, 255, 0.11) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].replay-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid #ff2a44;
+  box-shadow: 0 0 10px rgba(255, 42, 68, 0.65);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type='range'].replay-scrubber::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+input[type='range'].replay-scrubber::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+}
+
+input[type='range'].replay-scrubber::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #ff2a44;
+}
+
+input[type='range'].replay-scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid #ff2a44;
+  box-shadow: 0 0 10px rgba(255, 42, 68, 0.65);
+  cursor: pointer;
+}
+
+/* 5. Two-Floor Split View (de_nuke & de_vertigo) in RadarMap & TacticBoard */
+.radar-mode-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.floor-layout-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-inset);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.floor-switch-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.floor-switch-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.floor-switch-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+
+.radar-single-holder {
+  width: 100%;
+}
+
+.radar-body.is-split-view {
+  grid-template-columns: minmax(0, 1fr) 288px;
+  gap: 16px;
+}
+
+.radar-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.radar-canvas-wrap.split-pane {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  aspect-ratio: 1 / 1;
+}
+
+.radar-floor-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.radar-floor-badge.floor-upper {
+  background: rgba(16, 18, 25, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+.radar-floor-badge.floor-lower {
+  background: rgba(16, 18, 25, 0.86);
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+
+/* TacticBoard Floor Switch & Auto-Detected Side Badge */
+.tactic-floor-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-inset);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tactic-floor-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.tactic-floor-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.tactic-floor-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+.tactic-floor-cnt {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.68rem;
+  color: #f8fafc;
+}
+
+.tactic-canvas-wrap {
+  position: relative;
+}
+
+.eval-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.nuance-floor-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+@media (max-width: 1280px) {
+  .radar-body.is-split-view {
+    grid-template-columns: 1fr;
+  }
+
+  .radar-body.is-split-view .radar-stage {
+    max-width: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .radar-split-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -23,6 +23,42 @@ const MAP_LOWER_LEVEL_Z = {
   de_vertigo: 11700,
 };
 
+export const MULTI_LEVEL_MAPS = {
+  de_nuke: {
+    threshold: -495,
+    lowerImg: '/radars/de_nuke_lower.png',
+    upperBadge: 'ВЕРХ · A',
+    lowerBadge: 'НИЗ · B',
+  },
+  de_vertigo: {
+    threshold: 11700,
+    lowerImg: '/radars/de_vertigo_lower.png',
+    upperBadge: 'ВЕРХ · A / B',
+    lowerBadge: 'НИЗ · СПАВН',
+  },
+};
+
+function matchesFloor(z, floorFilter, threshold) {
+  if (floorFilter === 'all' || threshold == null) return true;
+  if (z === null || z === undefined) return floorFilter === 'upper';
+  return floorFilter === 'upper' ? z >= threshold : z < threshold;
+}
+
+function getGrenadeZ(g, useThrow = false) {
+  if (!g) return null;
+  if (useThrow) {
+    if (g.throwZ != null) return g.throwZ;
+    if (g.trajectory?.length > 0 && g.trajectory[0].z != null) return g.trajectory[0].z;
+  }
+  if (g.endZ != null) return g.endZ;
+  if (g.z != null) return g.z;
+  if (g.trajectory?.length > 0) {
+    const last = g.trajectory[g.trajectory.length - 1];
+    if (last?.z != null) return last.z;
+  }
+  return g.throwZ ?? null;
+}
+
 const BUY_TYPE_META = {
   Pistol: { label: 'PISTOL', cls: 'buy-pistol' },
   Eco: { label: 'ECO', cls: 'buy-eco' },
@@ -146,11 +182,16 @@ function getGrenadeTimings(g) {
 function sampleTrajectoryAtTime(trajectory, timeSec) {
   if (!trajectory || trajectory.length === 0) return null;
   if (timeSec <= trajectory[0].timeSeconds) {
-    return { x: trajectory[0].x, y: trajectory[0].y, upToIndex: 0 };
+    return { x: trajectory[0].x, y: trajectory[0].y, z: trajectory[0].z ?? null, upToIndex: 0 };
   }
   const lastIdx = trajectory.length - 1;
   if (timeSec >= trajectory[lastIdx].timeSeconds) {
-    return { x: trajectory[lastIdx].x, y: trajectory[lastIdx].y, upToIndex: lastIdx };
+    return {
+      x: trajectory[lastIdx].x,
+      y: trajectory[lastIdx].y,
+      z: trajectory[lastIdx].z ?? null,
+      upToIndex: lastIdx,
+    };
   }
 
   for (let i = 0; i < lastIdx; i++) {
@@ -162,11 +203,17 @@ function sampleTrajectoryAtTime(trajectory, timeSec) {
       return {
         x: lerp(a.x, b.x, ratio),
         y: lerp(a.y, b.y, ratio),
+        z: a.z != null && b.z != null ? lerp(a.z, b.z, ratio) : (a.z ?? b.z ?? null),
         upToIndex: i,
       };
     }
   }
-  return { x: trajectory[lastIdx].x, y: trajectory[lastIdx].y, upToIndex: lastIdx };
+  return {
+    x: trajectory[lastIdx].x,
+    y: trajectory[lastIdx].y,
+    z: trajectory[lastIdx].z ?? null,
+    upToIndex: lastIdx,
+  };
 }
 
 function estimateBounceTime(bounce, trajectory) {
@@ -494,7 +541,7 @@ function getLiveDroppedBomb(frames, timeSeconds) {
     frame = frames[lo];
   }
   if (frame.droppedBombX != null && frame.droppedBombY != null) {
-    return { x: frame.droppedBombX, y: frame.droppedBombY };
+    return { x: frame.droppedBombX, y: frame.droppedBombY, z: frame.droppedBombZ ?? null };
   }
   return null;
 }
@@ -768,6 +815,8 @@ function buildHeatmapClusters(projectedPoints) {
 
     const avgX = members.reduce((s, m) => s + m.x, 0) / members.length;
     const avgY = members.reduce((s, m) => s + m.y, 0) / members.length;
+    const zVals = members.map((m) => m.z).filter((v) => v !== null && v !== undefined);
+    const avgZ = zVals.length > 0 ? zVals.reduce((s, v) => s + v, 0) / zVals.length : null;
     const deaths = members.filter((m) => m.type === 'death').length;
     const kills = members.filter((m) => m.type === 'kill').length;
     const rounds = [...new Set(members.map((m) => m.roundNumber))].sort((a, b) => a - b);
@@ -776,6 +825,7 @@ function buildHeatmapClusters(projectedPoints) {
       id: `hc-${i}`,
       x: avgX,
       y: avgY,
+      z: avgZ,
       total: members.length,
       deaths,
       kills,
@@ -805,6 +855,9 @@ export default function RadarMap({
   const canvasRef = useRef(null);
   const bgCanvasRef = useRef(null);
   const containerRef = useRef(null);
+  const lowerCanvasRef = useRef(null);
+  const lowerBgCanvasRef = useRef(null);
+  const lowerContainerRef = useRef(null);
 
   const hasReplayData = useMemo(
     () => (roundReplays || []).some((r) => r.frames && r.frames.length > 0),
@@ -821,12 +874,15 @@ export default function RadarMap({
   const [liveOnlyKillfeed, setLiveOnlyKillfeed] = useState(false);
 
   const [radarImgError, setRadarImgError] = useState(false);
+  const [lowerImgError, setLowerImgError] = useState(false);
+  const [floorLayoutMode, setFloorLayoutMode] = useState('split');
   const [canvasMetrics, setCanvasMetrics] = useState(() => ({
     cssSize: 780,
     dpr: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1,
   }));
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const [hoveredHeatmapCluster, setHoveredHeatmapCluster] = useState(null);
+  const [hoveredFloor, setHoveredFloor] = useState('upper');
   const [sidebarHoveredCluster, setSidebarHoveredCluster] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
@@ -837,11 +893,17 @@ export default function RadarMap({
 
   const mapKey = useMemo(() => normalizeMapKey(mapName), [mapName]);
   const mapConfig = MAP_RADAR_CONFIG[mapKey] || null;
-  const lowerLevelZThreshold = MAP_LOWER_LEVEL_Z[mapKey] ?? null;
+  const multiLevelCfg = MULTI_LEVEL_MAPS[mapKey] || null;
+  const lowerLevelZThreshold = multiLevelCfg?.threshold ?? MAP_LOWER_LEVEL_Z[mapKey] ?? null;
+  const isSplitView = Boolean(multiLevelCfg && floorLayoutMode === 'split');
   const useStaticRadarImg = Boolean(mapConfig && !radarImgError);
 
   useEffect(() => {
     setRadarImgError(false);
+    setLowerImgError(false);
+    if (MULTI_LEVEL_MAPS[mapKey]) {
+      setFloorLayoutMode('split');
+    }
   }, [mapKey]);
 
   // Keep canvas backing store crisp across Windows HiDPI scaling (125%–200%) & responsive resizes
@@ -873,24 +935,30 @@ export default function RadarMap({
     };
   }, []);
 
-  // Draw static fallback grid on the dedicated bottom layer ONLY when no PNG radar is available
+  // Draw static fallback grid on dedicated bottom layer(s) ONLY when no PNG radar is available
   useEffect(() => {
-    if (useStaticRadarImg) return;
-    const bgCanvas = bgCanvasRef.current;
-    if (!bgCanvas) return;
-    const ctx = bgCanvas.getContext('2d');
-    if (!ctx) return;
+    const drawBg = (bgCanvas, label) => {
+      if (!bgCanvas) return;
+      const ctx = bgCanvas.getContext('2d');
+      if (!ctx) return;
+      const { cssSize, dpr } = canvasMetrics;
+      const backing = Math.max(1, Math.round(cssSize * dpr));
+      if (bgCanvas.width !== backing || bgCanvas.height !== backing) {
+        bgCanvas.width = backing;
+        bgCanvas.height = backing;
+      }
+      const scale = backing / RADAR_SIZE;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      drawFallbackGrid(ctx, RADAR_SIZE, label);
+    };
 
-    const { cssSize, dpr } = canvasMetrics;
-    const backing = Math.max(1, Math.round(cssSize * dpr));
-    if (bgCanvas.width !== backing || bgCanvas.height !== backing) {
-      bgCanvas.width = backing;
-      bgCanvas.height = backing;
+    if (!useStaticRadarImg) {
+      drawBg(bgCanvasRef.current, mapName);
     }
-    const scale = backing / RADAR_SIZE;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawFallbackGrid(ctx, RADAR_SIZE, mapName);
-  }, [useStaticRadarImg, mapName, canvasMetrics]);
+    if (isSplitView && (!useStaticRadarImg || lowerImgError)) {
+      drawBg(lowerBgCanvasRef.current, `${mapName || 'MAP'} · LOWER`);
+    }
+  }, [useStaticRadarImg, isSplitView, lowerImgError, mapName, canvasMetrics]);
 
   useEffect(() => {
     setViewMode(hasReplayData ? 'replay' : 'overview');
@@ -998,7 +1066,19 @@ export default function RadarMap({
         const victimPt = project(ev.victimX, ev.victimY);
         const primary = ev.isPlayerKill ? attackerPt || victimPt : victimPt || attackerPt;
         if (!primary) return null;
-        return { event: ev, x: primary.x, y: primary.y, attackerPt, victimPt };
+        const primaryZ = ev.isPlayerKill
+          ? (ev.attackerZ ?? ev.victimZ ?? null)
+          : (ev.victimZ ?? ev.attackerZ ?? null);
+        return {
+          event: ev,
+          x: primary.x,
+          y: primary.y,
+          z: primaryZ,
+          attackerZ: ev.attackerZ ?? null,
+          victimZ: ev.victimZ ?? null,
+          attackerPt,
+          victimPt,
+        };
       })
       .filter(Boolean);
   }, [filteredOverviewEvents, project]);
@@ -1020,6 +1100,7 @@ export default function RadarMap({
         derived.push({
           x: ev.attackerX,
           y: ev.attackerY,
+          z: ev.attackerZ ?? null,
           type: 'kill',
           side: ev.playerSide || 'Unknown',
           roundNumber: ev.roundNumber,
@@ -1028,6 +1109,7 @@ export default function RadarMap({
         derived.push({
           x: ev.victimX,
           y: ev.victimY,
+          z: ev.victimZ ?? null,
           type: 'death',
           side: ev.playerSide || 'Unknown',
           roundNumber: ev.roundNumber,
@@ -1092,12 +1174,21 @@ export default function RadarMap({
     if (viewMode !== 'replay' || !bomb || bomb.plantTimeSeconds == null) return null;
     if (currentTime < bomb.plantTimeSeconds) return null;
 
+    // Infer Nuke B-site lower floor if plantZ is absent on legacy data
+    const resolvedPlantZ =
+      bomb.plantZ != null
+        ? bomb.plantZ
+        : mapKey === 'de_nuke' && bomb.site === 'B'
+          ? -700
+          : null;
+
     if (bomb.defusedTimeSeconds != null && currentTime >= bomb.defusedTimeSeconds) {
       return {
         phase: 'defused',
         site: bomb.site,
         plantX: bomb.plantX,
         plantY: bomb.plantY,
+        plantZ: resolvedPlantZ,
         defusedAt: bomb.defusedTimeSeconds,
       };
     }
@@ -1108,6 +1199,7 @@ export default function RadarMap({
         site: bomb.site,
         plantX: bomb.plantX,
         plantY: bomb.plantY,
+        plantZ: resolvedPlantZ,
         explodedAt: bomb.explodeTimeSeconds,
       };
     }
@@ -1142,11 +1234,12 @@ export default function RadarMap({
       site: bomb.site,
       plantX: bomb.plantX,
       plantY: bomb.plantY,
+      plantZ: resolvedPlantZ,
       remaining,
       urgency,
       activeDefuse,
     };
-  }, [viewMode, activeRoundReplay, currentTime]);
+  }, [viewMode, activeRoundReplay, currentTime, mapKey]);
 
   const aliveCounts = useMemo(() => {
     let ct = 0;
@@ -1175,27 +1268,43 @@ export default function RadarMap({
     return g.type === trajectoryFilter;
   };
 
-  // Main Dynamic Foreground Canvas Renderer (HiDPI + 2-layer 60 FPS)
+  // Main Dynamic Foreground Canvas Renderer (HiDPI + 2-layer 60 FPS + Synchronized 2-Floor Split View)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const primaryCanvas = canvasRef.current;
+    if (!primaryCanvas) return;
+    const primaryCtx = primaryCanvas.getContext('2d');
+    if (!primaryCtx) return;
+
+    const lowerCanvas = isSplitView ? lowerCanvasRef.current : null;
+    const lowerCtx = lowerCanvas ? lowerCanvas.getContext('2d') : null;
 
     const { cssSize, dpr } = canvasMetrics;
     const backingSize = Math.max(1, Math.round(cssSize * dpr));
-    if (canvas.width !== backingSize || canvas.height !== backingSize) {
-      canvas.width = backingSize;
-      canvas.height = backingSize;
-    }
-    // Maps 0..RADAR_SIZE logical units 1:1 onto HiDPI physical pixels (equivalent to setTransform(dpr) + scale(cssSize/RADAR_SIZE))
     const logicalScale = backingSize / RADAR_SIZE;
-    ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
 
-    if (viewMode === 'replay' && activeRoundReplay) {
+    const prepCanvas = (canvas, ctx) => {
+      if (!canvas || !ctx) return;
+      if (canvas.width !== backingSize || canvas.height !== backingSize) {
+        canvas.width = backingSize;
+        canvas.height = backingSize;
+      }
+      ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
       ctx.clearRect(0, 0, RADAR_SIZE, RADAR_SIZE);
+    };
 
+    const renderReplayOnContext = (ctx, floorFilter) => {
       const grenades = activeRoundReplay.grenades || [];
+      const inSplit = floorFilter !== 'all';
+
+      const grenadeTrajectoryVisibleOnFloor = (g) => {
+        if (!inSplit) return true;
+        const throwZ = getGrenadeZ(g, true);
+        const endZ = getGrenadeZ(g, false);
+        return (
+          matchesFloor(throwZ, floorFilter, lowerLevelZThreshold) ||
+          matchesFloor(endZ, floorFilter, lowerLevelZThreshold)
+        );
+      };
 
       // 1. Optional static trajectories (ONLY when user explicitly toggles it ON)
       if (showAllStaticTrajectories) {
@@ -1203,6 +1312,7 @@ export default function RadarMap({
           if (g.id === highlightedGrenadeId) continue;
           if (!matchesTrajectoryFilter(g)) continue;
           if (!g.trajectory || g.trajectory.length < 2) continue;
+          if (!grenadeTrajectoryVisibleOnFloor(g)) continue;
 
           drawFullGrenadeTrajectory(ctx, g, project, {
             isHighlighted: false,
@@ -1214,14 +1324,12 @@ export default function RadarMap({
         }
       }
 
-      // 2. Dynamic time-synced grenade trajectories:
-      //    - Before throw: hidden
-      //    - In flight: progressively drawn from throw origin to live position, bounces appear as reached
-      //    - After detonation: fades smoothly from 0.72 -> 0 over 2.8s, then disappears cleanly
+      // 2. Dynamic time-synced grenade trajectories
       for (const g of grenades) {
         if (g.id === highlightedGrenadeId) continue;
         if (!matchesTrajectoryFilter(g)) continue;
         if (!g.trajectory || g.trajectory.length < 2) continue;
+        if (!grenadeTrajectoryVisibleOnFloor(g)) continue;
 
         const { throwT, det } = getGrenadeTimings(g);
         if (currentTime < throwT) continue;
@@ -1229,14 +1337,18 @@ export default function RadarMap({
         const style = getNadeStyle(g.type);
 
         if (currentTime <= det) {
-          // Progressive in-flight rendering
           const sampled = sampleTrajectoryAtTime(g.trajectory, currentTime);
           if (!sampled) continue;
           const headPt = project(sampled.x, sampled.y);
           const firstPt = project(g.trajectory[0].x, g.trajectory[0].y);
           if (!headPt || !firstPt) continue;
 
+          const headOnThisFloor =
+            !inSplit ||
+            matchesFloor(sampled.z ?? getGrenadeZ(g, false), floorFilter, lowerLevelZThreshold);
+
           ctx.save();
+          ctx.globalAlpha = headOnThisFloor ? 1 : 0.42;
           ctx.beginPath();
           ctx.moveTo(firstPt.x, firstPt.y);
           for (let i = 1; i <= sampled.upToIndex; i++) {
@@ -1252,7 +1364,6 @@ export default function RadarMap({
           ctx.shadowBlur = 10;
           ctx.stroke();
 
-          // Reveal bounce dots ONLY once grenade reaches them
           ctx.shadowBlur = 0;
           for (const b of g.bounces || []) {
             const bTime = estimateBounceTime(b, g.trajectory);
@@ -1268,19 +1379,19 @@ export default function RadarMap({
             ctx.stroke();
           }
 
-          // Glowing projectile head
-          ctx.shadowColor = style.glow;
-          ctx.shadowBlur = 14;
-          ctx.beginPath();
-          ctx.arc(headPt.x, headPt.y, 6.2, 0, Math.PI * 2);
-          ctx.fillStyle = style.fill;
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#08080A';
-          ctx.stroke();
+          if (headOnThisFloor) {
+            ctx.shadowColor = style.glow;
+            ctx.shadowBlur = 14;
+            ctx.beginPath();
+            ctx.arc(headPt.x, headPt.y, 6.2, 0, Math.PI * 2);
+            ctx.fillStyle = style.fill;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#08080A';
+            ctx.stroke();
+          }
           ctx.restore();
         } else {
-          // Smooth post-detonation fade-out over TRAJECTORY_FADE_SECONDS (2.8s)
           const fadeAge = currentTime - det;
           if (fadeAge <= TRAJECTORY_FADE_SECONDS) {
             const fadeAlpha = 0.72 * (1 - fadeAge / TRAJECTORY_FADE_SECONDS);
@@ -1295,10 +1406,12 @@ export default function RadarMap({
         }
       }
 
-      // 3. Active detonated grenade effects (Smoke 20s, Molotov 7s, Flash 1.5s, HE 1.0s)
+      // 3. Active detonated grenade effects (smooth 2.0s fade-out for Smoke & Molotov/Fire)
       for (const g of grenades) {
         const { det, endT } = getGrenadeTimings(g);
         if (currentTime < det || currentTime > endT) continue;
+        const detZ = getGrenadeZ(g, false);
+        if (!matchesFloor(detZ, floorFilter, lowerLevelZThreshold)) continue;
         const pt = project(g.x, g.y);
         if (!pt) continue;
 
@@ -1306,9 +1419,10 @@ export default function RadarMap({
         const remaining = endT - currentTime;
 
         if (g.type === 'Smoke') {
-          const radius = Math.max(24, 144 / worldScale);
+          const baseRadius = Math.max(24, 144 / worldScale);
           const fadeIn = Math.min(1, age / 0.7);
-          const fadeOut = Math.min(1, remaining / 1.4);
+          const fadeOut = Math.min(1, remaining / 2.0);
+          const radius = baseRadius * (0.94 + 0.06 * fadeIn) * (1 + (1 - fadeOut) * 0.08);
           const alpha = 0.74 * fadeIn * fadeOut;
 
           const grad = ctx.createRadialGradient(pt.x, pt.y, radius * 0.15, pt.x, pt.y, radius);
@@ -1326,8 +1440,9 @@ export default function RadarMap({
           ctx.stroke();
           ctx.restore();
         } else if (g.type === 'Molotov') {
-          const radius = Math.max(22, 128 / worldScale);
-          const fadeOut = Math.min(1, remaining / 0.8);
+          const baseRadius = Math.max(22, 128 / worldScale);
+          const fadeOut = Math.min(1, remaining / 2.0);
+          const radius = baseRadius * (0.82 + 0.18 * fadeOut);
           const flicker = 0.88 + 0.12 * Math.sin(currentTime * 16 + pt.x);
           const alpha = 0.68 * fadeOut * flicker;
 
@@ -1389,8 +1504,8 @@ export default function RadarMap({
         }
       }
 
-      // 4. Spotlight highlighted grenade from UtilityPanel hover/click (ALWAYS full path!)
-      if (highlightedGrenade) {
+      // 4. Spotlight highlighted grenade from UtilityPanel hover/click
+      if (highlightedGrenade && grenadeTrajectoryVisibleOnFloor(highlightedGrenade)) {
         drawFullGrenadeTrajectory(ctx, highlightedGrenade, project, {
           isHighlighted: true,
           alpha: 1,
@@ -1400,59 +1515,138 @@ export default function RadarMap({
         });
       }
 
-      // 5. Kill tracers + ground X markers
+      // 5. Crisp 0.8s kill shot tracers (brighter/gold on HS), compact ground X markers, & cross-floor indicators
       for (const k of activeRoundReplay.kills || []) {
         if (currentTime < k.timeSeconds) continue;
         const age = currentTime - k.timeSeconds;
         const vPt = project(k.victimX, k.victimY);
         const aPt = project(k.attackerX, k.attackerY);
 
-        if (vPt) {
+        const attackerOnFloor = matchesFloor(k.attackerZ, floorFilter, lowerLevelZThreshold);
+        const victimOnFloor = matchesFloor(k.victimZ, floorFilter, lowerLevelZThreshold);
+        const isCrossFloorKill = inSplit && attackerOnFloor !== victimOnFloor;
+
+        // Ground × death marker on victim's floor
+        if (vPt && victimOnFloor) {
           ctx.save();
-          const xAlpha = age < 3.0 ? 0.92 : 0.4;
+          const xAlpha = age < 2.2 ? 0.94 : 0.42;
           ctx.strokeStyle =
             k.victimTeam === 'CT'
               ? `rgba(56, 189, 248, ${xAlpha})`
               : `rgba(245, 158, 11, ${xAlpha})`;
-          ctx.lineWidth = 2.6;
+          ctx.lineWidth = k.isHeadshot && age < 1.5 ? 2.6 : 2.1;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(vPt.x - 6, vPt.y - 6);
-          ctx.lineTo(vPt.x + 6, vPt.y + 6);
-          ctx.moveTo(vPt.x + 6, vPt.y - 6);
-          ctx.lineTo(vPt.x - 6, vPt.y + 6);
+          ctx.moveTo(vPt.x - 5.5, vPt.y - 5.5);
+          ctx.lineTo(vPt.x + 5.5, vPt.y + 5.5);
+          ctx.moveTo(vPt.x + 5.5, vPt.y - 5.5);
+          ctx.lineTo(vPt.x - 5.5, vPt.y + 5.5);
           ctx.stroke();
+
+          if (isCrossFloorKill && age <= 2.6) {
+            const badgeAlpha = Math.max(0.35, 1 - age / 2.6);
+            ctx.fillStyle = `rgba(248, 250, 252, ${badgeAlpha.toFixed(2)})`;
+            ctx.font = '800 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(floorFilter === 'lower' ? '↓' : '↑', vPt.x + 12, vPt.y - 9);
+          }
           ctx.restore();
         }
 
-        if (age <= 2.6 && aPt && vPt) {
-          const lineAlpha = Math.max(0, 1 - age / 2.6);
-          const isTargetAction =
-            k.attackerSteamId === targetSteamId || k.victimSteamId === targetSteamId;
+        // Thin high-precision kill tracer line for 0.8s (brighter + luminous core on HS)
+        const tracerDur = isCrossFloorKill ? 1.1 : 0.8;
+        if (age <= tracerDur && aPt && vPt) {
+          const lineAlpha = Math.max(0, 1 - age / tracerDur);
+          const isTargetKill = k.attackerSteamId === targetSteamId;
+          const isTargetDeath = k.victimSteamId === targetSteamId;
+          const baseStroke = isTargetKill
+            ? `rgba(16, 185, 129, ${lineAlpha.toFixed(2)})`
+            : isTargetDeath
+              ? `rgba(255, 42, 68, ${lineAlpha.toFixed(2)})`
+              : k.isHeadshot
+                ? `rgba(253, 224, 71, ${(lineAlpha * 0.95).toFixed(2)})`
+                : `rgba(248, 250, 252, ${(lineAlpha * 0.72).toFixed(2)})`;
 
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(aPt.x, aPt.y);
-          ctx.lineTo(vPt.x, vPt.y);
-          ctx.strokeStyle =
-            k.attackerSteamId === targetSteamId
-              ? `rgba(34, 197, 94, ${lineAlpha.toFixed(2)})`
-              : k.victimSteamId === targetSteamId
-                ? `rgba(255, 42, 68, ${lineAlpha.toFixed(2)})`
-                : `rgba(248, 250, 252, ${(lineAlpha * 0.7).toFixed(2)})`;
-          ctx.lineWidth = isTargetAction ? 3.2 : 2;
-          ctx.setLineDash(isTargetAction ? [] : [6, 5]);
-          ctx.stroke();
-          ctx.restore();
+          if (attackerOnFloor && victimOnFloor) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(aPt.x, aPt.y);
+            ctx.lineTo(vPt.x, vPt.y);
+            ctx.strokeStyle = baseStroke;
+            ctx.lineWidth = k.isHeadshot ? 2.6 : isTargetKill || isTargetDeath ? 2.1 : 1.5;
+            ctx.lineCap = 'round';
+            if (k.isHeadshot) {
+              ctx.shadowColor = isTargetKill
+                ? 'rgba(16, 185, 129, 0.9)'
+                : isTargetDeath
+                  ? 'rgba(255, 42, 68, 0.9)'
+                  : 'rgba(253, 224, 71, 0.92)';
+              ctx.shadowBlur = 9;
+            }
+            ctx.stroke();
+
+            // Inner white-hot streak on headshots
+            if (k.isHeadshot) {
+              ctx.shadowBlur = 0;
+              ctx.beginPath();
+              ctx.moveTo(aPt.x, aPt.y);
+              ctx.lineTo(vPt.x, vPt.y);
+              ctx.strokeStyle = `rgba(255, 255, 255, ${(lineAlpha * 0.85).toFixed(2)})`;
+              ctx.lineWidth = 1.05;
+              ctx.stroke();
+            }
+            ctx.restore();
+          } else if (isCrossFloorKill) {
+            // Cross-floor transition indicator on whichever floor holds attacker or victim
+            const anchor = attackerOnFloor ? aPt : vPt;
+            const other = attackerOnFloor ? vPt : aPt;
+            const dx = other.x - anchor.x;
+            const dy = other.y - anchor.y;
+            const dist = Math.hypot(dx, dy);
+            const stubLen = Math.min(34, dist);
+
+            ctx.save();
+            if (dist > 4) {
+              ctx.beginPath();
+              ctx.moveTo(anchor.x, anchor.y);
+              ctx.lineTo(anchor.x + (dx / dist) * stubLen, anchor.y + (dy / dist) * stubLen);
+              ctx.strokeStyle = baseStroke;
+              ctx.lineWidth = 2;
+              ctx.setLineDash([4, 3]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+
+            ctx.beginPath();
+            ctx.arc(anchor.x, anchor.y, 13, 0, Math.PI * 2);
+            ctx.strokeStyle = baseStroke;
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([3, 3]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            if (attackerOnFloor) {
+              ctx.fillStyle = baseStroke;
+              ctx.font = '800 11px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(floorFilter === 'upper' ? '↓' : '↑', anchor.x + 12, anchor.y - 11);
+            }
+            ctx.restore();
+          }
         }
       }
 
-      // 6. All alive players + view direction cones + Z-level indicator + HP + flashed ring + anti-overlap name pills
+      // 6. All alive players on this floor + view cones + sleek focus ring + HP + flash arcs + anti-overlap pills
       const projectedPlayerItems = [];
       for (const p of livePlayers) {
+        if (!matchesFloor(p.z, floorFilter, lowerLevelZThreshold)) continue;
         const pt = project(p.x, p.y);
         if (!pt) continue;
         const isTarget = p.steamId === targetSteamId;
         const isLowerLevel =
+          !inSplit &&
           lowerLevelZThreshold !== null &&
           p.z != null &&
           p.z < lowerLevelZThreshold;
@@ -1461,11 +1655,10 @@ export default function RadarMap({
           pt,
           isTarget,
           isLowerLevel,
-          r: isTarget ? 10.5 : 9,
+          r: isTarget ? 10 : 9,
         });
       }
 
-      // Draw lower-level players first so upper-level players visually sit cleanly on top
       projectedPlayerItems.sort((a, b) => Number(b.isLowerLevel) - Number(a.isLowerLevel));
 
       for (const item of projectedPlayerItems) {
@@ -1482,24 +1675,34 @@ export default function RadarMap({
         ctx.moveTo(pt.x, pt.y);
         ctx.arc(pt.x, pt.y, isTarget ? 42 : 34, canvasAngle - 0.36, canvasAngle + 0.36);
         ctx.closePath();
-        ctx.fillStyle = isTarget ? 'rgba(255, 42, 68, 0.3)' : coneColor;
+        ctx.fillStyle = isTarget ? 'rgba(255, 42, 68, 0.26)' : coneColor;
         ctx.fill();
         ctx.restore();
 
+        // Thin high-contrast focus ring around selected targetSteamId player
         if (isTarget) {
           ctx.save();
           ctx.globalAlpha = levelAlpha;
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 16, 0, Math.PI * 2);
-          ctx.strokeStyle = '#FF2A44';
-          ctx.lineWidth = 3.2;
-          ctx.shadowColor = 'rgba(255, 42, 68, 0.85)';
-          ctx.shadowBlur = 10;
+          ctx.arc(pt.x, pt.y, r + 5.5, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.lineWidth = 1.6;
+          ctx.shadowColor = 'rgba(255, 42, 68, 0.9)';
+          ctx.shadowBlur = 8;
           ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, r + 8.5, 0, Math.PI * 2);
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = 'rgba(255, 42, 68, 0.82)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         }
 
-        // Realistic two-stage shrinking dashed flash arc (full white blind -> translucent amber decay / half-flash)
+        // Realistic two-stage shrinking dashed flash arc
         let activeBlind = null;
         let bestPriority = -1;
         for (const be of activeRoundReplay.blindEvents || []) {
@@ -1550,7 +1753,7 @@ export default function RadarMap({
         ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
         ctx.fillStyle = baseColor;
         ctx.fill();
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.2;
         ctx.strokeStyle = isTarget ? '#FFFFFF' : '#08090D';
         ctx.stroke();
 
@@ -1560,10 +1763,10 @@ export default function RadarMap({
         ctx.moveTo(pt.x + Math.cos(canvasAngle) * (r - 2), pt.y + Math.sin(canvasAngle) * (r - 2));
         ctx.lineTo(tipX, tipY);
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.3;
         ctx.stroke();
 
-        // Multi-level map lower-floor indicator (de_nuke / de_vertigo)
+        // Single-map fallback lower-floor indicator (▼) when user chooses '1 карта' on multi-level maps
         if (isLowerLevel) {
           const ix = pt.x - r - 6;
           const iy = pt.y - r + 2;
@@ -1590,13 +1793,12 @@ export default function RadarMap({
         ctx.fillRect(barX, barY, barW * hpRatio, barH);
         ctx.restore();
 
-        // Compact yellow C4 icon next to bomb carrier (before plant)
         if (p.hasBomb && !liveBombHud) {
           drawCarrierC4Icon(ctx, pt.x, pt.y, r);
         }
       }
 
-      // 6b. Anti-overlapping player nicknames with compact dark rounded pill background
+      // 6b. Anti-overlapping player nicknames
       if (projectedPlayerItems.length > 0) {
         const proximityLogical = 28 * (RADAR_SIZE / Math.max(240, cssSize));
         const layout = resolvePlayerLabelLayout(ctx, projectedPlayerItems, proximityLogical);
@@ -1628,48 +1830,93 @@ export default function RadarMap({
         }
       }
 
-      // 7. Dropped C4 on ground (if not carried and not planted)
-      if (liveDroppedBomb && !liveBombHud) {
+      // 7. Dropped C4 on ground (filtered by floor)
+      if (
+        liveDroppedBomb &&
+        !liveBombHud &&
+        matchesFloor(liveDroppedBomb.z, floorFilter, lowerLevelZThreshold)
+      ) {
         const dropPt = project(liveDroppedBomb.x, liveDroppedBomb.y);
         if (dropPt) {
           drawDroppedC4Icon(ctx, dropPt.x, dropPt.y);
         }
       }
 
-      // 8. Planted C4 beacon, countdown & active cyan defuse progress arc
-      if (liveBombHud) {
+      // 8. Planted C4 beacon, countdown & active cyan defuse progress arc (filtered by floor)
+      if (liveBombHud && matchesFloor(liveBombHud.plantZ, floorFilter, lowerLevelZThreshold)) {
         const pulseSpeed =
           liveBombHud.urgency === 'critical' ? 10 : liveBombHud.urgency === 'warning' ? 6 : 3.5;
         const pulse = (Math.sin(currentTime * pulseSpeed * Math.PI * 0.5) + 1) / 2;
         drawPlantedBombOverlay(ctx, liveBombHud, project, pulse);
       }
+    };
 
+    if (viewMode === 'replay' && activeRoundReplay) {
+      if (isSplitView) {
+        prepCanvas(primaryCanvas, primaryCtx);
+        renderReplayOnContext(primaryCtx, 'upper');
+        if (lowerCanvas && lowerCtx) {
+          prepCanvas(lowerCanvas, lowerCtx);
+          renderReplayOnContext(lowerCtx, 'lower');
+        }
+      } else {
+        prepCanvas(primaryCanvas, primaryCtx);
+        renderReplayOnContext(primaryCtx, 'all');
+      }
       return;
     }
 
-    // Heatmap Mode (Thermal Position Density)
+    // Heatmap Mode (Thermal Position Density — supports Split View per floor!)
     if (viewMode === 'heatmap') {
-      ctx.clearRect(0, 0, RADAR_SIZE, RADAR_SIZE);
-      drawHeatmapOverlay(ctx, projectedHeatmapPoints, hoveredHeatmapCluster || sidebarHoveredCluster);
+      if (isSplitView) {
+        const upperPts = projectedHeatmapPoints.filter((p) =>
+          matchesFloor(p.z, 'upper', lowerLevelZThreshold)
+        );
+        const lowerPts = projectedHeatmapPoints.filter((p) =>
+          matchesFloor(p.z, 'lower', lowerLevelZThreshold)
+        );
+        const activeUpperCluster =
+          (hoveredHeatmapCluster && hoveredFloor === 'upper' ? hoveredHeatmapCluster : null) ||
+          (sidebarHoveredCluster && matchesFloor(sidebarHoveredCluster.z, 'upper', lowerLevelZThreshold)
+            ? sidebarHoveredCluster
+            : null);
+        const activeLowerCluster =
+          (hoveredHeatmapCluster && hoveredFloor === 'lower' ? hoveredHeatmapCluster : null) ||
+          (sidebarHoveredCluster && matchesFloor(sidebarHoveredCluster.z, 'lower', lowerLevelZThreshold)
+            ? sidebarHoveredCluster
+            : null);
+
+        prepCanvas(primaryCanvas, primaryCtx);
+        drawHeatmapOverlay(primaryCtx, upperPts, activeUpperCluster);
+        if (lowerCanvas && lowerCtx) {
+          prepCanvas(lowerCanvas, lowerCtx);
+          drawHeatmapOverlay(lowerCtx, lowerPts, activeLowerCluster);
+        }
+      } else {
+        prepCanvas(primaryCanvas, primaryCtx);
+        drawHeatmapOverlay(
+          primaryCtx,
+          projectedHeatmapPoints,
+          hoveredHeatmapCluster || sidebarHoveredCluster
+        );
+      }
       return;
     }
 
-    // Overview Mode (All Match Duels)
+    // Overview Mode (All Match Duels — supports Split View per floor!)
     const hasEarlyDeaths = projectedOverviewMarkers.some(
       (m) => !m.event.isPlayerKill && m.event.isEarlyDeath
     );
     let animationId = null;
 
-    const renderOverview = (timestamp = 0) => {
-      const pulse = (Math.sin(timestamp / 260) + 1) / 2;
-
-      ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
-      ctx.clearRect(0, 0, RADAR_SIZE, RADAR_SIZE);
-
+    const renderOverviewOnContext = (ctx, floorFilter, pulse) => {
+      const inSplit = floorFilter !== 'all';
       if (hoveredIndex !== null && projectedOverviewMarkers[hoveredIndex]) {
         const hovered = projectedOverviewMarkers[hoveredIndex];
         const { attackerPt, victimPt, event } = hovered;
-        if (attackerPt && victimPt) {
+        const aOnFloor = matchesFloor(hovered.attackerZ, floorFilter, lowerLevelZThreshold);
+        const vOnFloor = matchesFloor(hovered.victimZ, floorFilter, lowerLevelZThreshold);
+        if (attackerPt && victimPt && aOnFloor && vOnFloor) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(attackerPt.x, attackerPt.y);
@@ -1704,6 +1951,7 @@ export default function RadarMap({
       }
 
       projectedOverviewMarkers.forEach((marker, idx) => {
+        if (inSplit && !matchesFloor(marker.z, floorFilter, lowerLevelZThreshold)) return;
         const { x, y, event } = marker;
         const isHovered = idx === hoveredIndex;
         const isKill = event.isPlayerKill;
@@ -1746,6 +1994,22 @@ export default function RadarMap({
           ctx.fill();
         }
       });
+    };
+
+    const renderOverview = (timestamp = 0) => {
+      const pulse = (Math.sin(timestamp / 260) + 1) / 2;
+
+      if (isSplitView) {
+        prepCanvas(primaryCanvas, primaryCtx);
+        renderOverviewOnContext(primaryCtx, 'upper', pulse);
+        if (lowerCanvas && lowerCtx) {
+          prepCanvas(lowerCanvas, lowerCtx);
+          renderOverviewOnContext(lowerCtx, 'lower', pulse);
+        }
+      } else {
+        prepCanvas(primaryCanvas, primaryCtx);
+        renderOverviewOnContext(primaryCtx, 'all', pulse);
+      }
 
       if (hasEarlyDeaths) {
         animationId = requestAnimationFrame(renderOverview);
@@ -1758,6 +2022,7 @@ export default function RadarMap({
     };
   }, [
     viewMode,
+    isSplitView,
     activeRoundReplay,
     livePlayers,
     liveDroppedBomb,
@@ -1775,14 +2040,16 @@ export default function RadarMap({
     highlightedGrenade,
     projectedHeatmapPoints,
     hoveredHeatmapCluster,
+    hoveredFloor,
     sidebarHoveredCluster,
     projectedOverviewMarkers,
     hoveredIndex,
   ]);
 
-  const handleMouseMove = (e) => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
+  const handleMouseMove = (e, floor = 'all') => {
+    const isLower = floor === 'lower';
+    const canvas = isLower ? lowerCanvasRef.current : canvasRef.current;
+    const container = isLower ? lowerContainerRef.current : containerRef.current;
     if (!canvas || !container) return;
 
     const rect = canvas.getBoundingClientRect();
@@ -1791,14 +2058,18 @@ export default function RadarMap({
     const scaleY = RADAR_SIZE / rect.height;
     const mx = (e.clientX - rect.left) * scaleX;
     const my = (e.clientY - rect.top) * scaleY;
+    const effectiveFilter = isSplitView ? (isLower ? 'lower' : 'upper') : 'all';
 
     if (viewMode === 'heatmap') {
-      if (projectedHeatmapPoints.length === 0) {
+      const floorPts = projectedHeatmapPoints.filter((p) =>
+        matchesFloor(p.z, effectiveFilter, lowerLevelZThreshold)
+      );
+      if (floorPts.length === 0) {
         setHoveredHeatmapCluster(null);
         return;
       }
 
-      const hitMembers = projectedHeatmapPoints.filter(
+      const hitMembers = floorPts.filter(
         (pt) => Math.hypot(pt.x - mx, pt.y - my) <= HEATMAP_HOVER_RADIUS_PX
       );
 
@@ -1815,6 +2086,7 @@ export default function RadarMap({
       const tCount = hitMembers.filter((m) => m.side === 'T').length;
       const rounds = [...new Set(hitMembers.map((m) => m.roundNumber))].sort((a, b) => a - b);
 
+      setHoveredFloor(isLower ? 'lower' : 'upper');
       setHoveredHeatmapCluster({
         x: avgX,
         y: avgY,
@@ -1840,6 +2112,12 @@ export default function RadarMap({
     let closestDistSq = HOVER_HIT_RADIUS_PX * HOVER_HIT_RADIUS_PX;
 
     for (let i = 0; i < projectedOverviewMarkers.length; i++) {
+      if (
+        effectiveFilter !== 'all' &&
+        !matchesFloor(projectedOverviewMarkers[i].z, effectiveFilter, lowerLevelZThreshold)
+      ) {
+        continue;
+      }
       const dx = projectedOverviewMarkers[i].x - mx;
       const dy = projectedOverviewMarkers[i].y - my;
       const distSq = dx * dx + dy * dy;
@@ -1849,6 +2127,7 @@ export default function RadarMap({
       }
     }
 
+    setHoveredFloor(isLower ? 'lower' : 'upper');
     setHoveredIndex(closestIdx);
     if (closestIdx !== null) {
       const containerRect = container.getBoundingClientRect();
@@ -2131,6 +2410,25 @@ export default function RadarMap({
         </div>
 
         <div className="radar-mode-controls">
+          {multiLevelCfg && (
+            <div className="floor-layout-switch" role="group" aria-label="Відображення поверхів карти">
+              <button
+                type="button"
+                className={`floor-switch-btn ${floorLayoutMode === 'split' ? 'active' : ''}`}
+                onClick={() => setFloorLayoutMode('split')}
+              >
+                2 поверхи
+              </button>
+              <button
+                type="button"
+                className={`floor-switch-btn ${floorLayoutMode === 'single' ? 'active' : ''}`}
+                onClick={() => setFloorLayoutMode('single')}
+              >
+                1 карта
+              </button>
+            </div>
+          )}
+
           <div className="mode-switch" role="tablist" aria-label="Режим радару">
             <button
               type="button"
@@ -2340,194 +2638,329 @@ export default function RadarMap({
         </div>
       )}
 
-      <div className="radar-body">
+      <div className={`radar-body ${isSplitView ? 'is-split-view' : ''}`}>
         <div className="radar-stage">
-          <div className="radar-canvas-wrap" ref={containerRef}>
-            {useStaticRadarImg ? (
-              <>
-                <img
-                  src={`/radars/${mapKey}.png`}
-                  alt=""
+          <div className={isSplitView ? 'radar-split-grid' : 'radar-single-holder'}>
+            <div className={`radar-canvas-wrap ${isSplitView ? 'split-pane' : ''}`} ref={containerRef}>
+              {isSplitView && multiLevelCfg && (
+                <div className="radar-floor-badge floor-upper display-font">
+                  {multiLevelCfg.upperBadge}
+                </div>
+              )}
+
+              {useStaticRadarImg ? (
+                <>
+                  <img
+                    src={`/radars/${mapKey}.png`}
+                    alt=""
+                    className="radar-bg-layer"
+                    draggable={false}
+                    onError={() => setRadarImgError(true)}
+                  />
+                  <div
+                    className={`radar-scrim-layer scrim-${viewMode}`}
+                    aria-hidden="true"
+                  />
+                </>
+              ) : (
+                <canvas
+                  ref={bgCanvasRef}
                   className="radar-bg-layer"
-                  draggable={false}
-                  onError={() => setRadarImgError(true)}
-                />
-                <div
-                  className={`radar-scrim-layer scrim-${viewMode}`}
                   aria-hidden="true"
                 />
-              </>
-            ) : (
+              )}
+
               <canvas
-                ref={bgCanvasRef}
-                className="radar-bg-layer"
-                aria-hidden="true"
+                ref={canvasRef}
+                className={`radar-canvas radar-fg-layer ${hoveredEvent || hoveredHeatmapCluster ? 'cursor-pointer' : ''}`}
+                onMouseMove={(e) => handleMouseMove(e, isSplitView ? 'upper' : 'all')}
+                onMouseLeave={handleMouseLeave}
               />
-            )}
 
-            <canvas
-              ref={canvasRef}
-              className={`radar-canvas radar-fg-layer ${hoveredEvent || hoveredHeatmapCluster ? 'cursor-pointer' : ''}`}
-              onMouseMove={handleMouseMove}
-              onMouseLeave={handleMouseLeave}
-            />
-
-            {viewMode === 'replay' && activeRoundReplay && (
-              <div className="radar-hud-top-right">
-                {liveBombHud?.phase === 'planted' && (
-                  <div className={`c4-hud-badge urgency-${liveBombHud.urgency} mono`}>
-                    <span>C4{liveBombHud.site ? ` ${liveBombHud.site}` : ''}</span>
-                    <span>·</span>
-                    <strong>{(liveBombHud.remaining ?? 0).toFixed(1)}s</strong>
-                  </div>
-                )}
-                {liveBombHud?.activeDefuse && (
-                  <div
-                    className={`defuse-hud-badge mono ${
-                      liveBombHud.activeDefuse.hasEnoughTime ? '' : 'no-time'
-                    }`}
-                  >
-                    DEFUSING ({liveBombHud.activeDefuse.durationSeconds}s) ·{' '}
-                    {(liveBombHud.activeDefuse.defRemaining ?? 0).toFixed(1)}s
-                  </div>
-                )}
-                {liveBombHud?.phase === 'defused' && (
-                  <div className="c4-hud-badge is-defused mono">✓ C4 DEFUSED</div>
-                )}
-                {liveBombHud?.phase === 'exploded' && (
-                  <div className="c4-hud-badge is-exploded mono">✹ C4 EXPLODED</div>
-                )}
-                <div className="radar-hud-clock mono">
-                  {formatClock(currentTime)}
-                </div>
-              </div>
-            )}
-
-            {viewMode === 'replay' && highlightedGrenade && highlightedSummaryText && (
-              <div className="radar-nade-banner">
-                <div className="radar-nade-banner-top">
-                  <span className={`grenade-badge nade-${highlightedGrenade.type.toLowerCase()}`}>
-                    {highlightedGrenade.type}
-                  </span>
-                  <strong className="radar-nade-thrower">{highlightedGrenade.throwerName}</strong>
-                  <span className="mono muted">
-                    {highlightedSummaryText.throwClock} → {highlightedSummaryText.detClock}
-                  </span>
-                  {onClearHighlightedGrenade && (
-                    <button
-                      type="button"
-                      className="radar-nade-close"
-                      onClick={onClearHighlightedGrenade}
-                      aria-label="Скинути підсвічування гранати"
+              {viewMode === 'replay' && activeRoundReplay && (
+                <div className="radar-hud-top-right">
+                  {liveBombHud?.phase === 'planted' && (
+                    <div className={`c4-hud-badge urgency-${liveBombHud.urgency} mono`}>
+                      <span>C4{liveBombHud.site ? ` ${liveBombHud.site}` : ''}</span>
+                      <span>·</span>
+                      <strong>{(liveBombHud.remaining ?? 0).toFixed(1)}s</strong>
+                    </div>
+                  )}
+                  {liveBombHud?.activeDefuse && (
+                    <div
+                      className={`defuse-hud-badge mono ${
+                        liveBombHud.activeDefuse.hasEnoughTime ? '' : 'no-time'
+                      }`}
                     >
-                      ✕
-                    </button>
+                      DEFUSING ({liveBombHud.activeDefuse.durationSeconds}s) ·{' '}
+                      {(liveBombHud.activeDefuse.defRemaining ?? 0).toFixed(1)}s
+                    </div>
                   )}
-                </div>
-                <div className="radar-nade-banner-sub mono">
-                  <span>{highlightedSummaryText.effect}</span>
-                  {highlightedSummaryText.bounces > 0 && (
-                    <span>· Відскоків: {highlightedSummaryText.bounces}</span>
+                  {liveBombHud?.phase === 'defused' && (
+                    <div className="c4-hud-badge is-defused mono">✓ C4 DEFUSED</div>
                   )}
+                  {liveBombHud?.phase === 'exploded' && (
+                    <div className="c4-hud-badge is-exploded mono">✹ C4 EXPLODED</div>
+                  )}
+                  <div className="radar-hud-clock mono">
+                    {formatClock(currentTime)}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {hoveredEvent && (
-              <div
-                className="radar-tooltip"
-                style={{
-                  left: `${Math.min(
-                    Math.max(tooltipPos.x + 14, 12),
-                    (containerRef.current?.clientWidth || 460) - 210
-                  )}px`,
-                  top: `${Math.max(tooltipPos.y - 12, 12)}px`,
-                }}
-              >
-                <div className="radar-tooltip-head">
-                  <span
-                    className={`radar-tooltip-badge ${
-                      hoveredEvent.isPlayerKill
-                        ? 'kill'
-                        : hoveredEvent.isEarlyDeath
-                          ? 'early'
-                          : 'death'
-                    }`}
-                  >
-                    {hoveredEvent.isPlayerKill
-                      ? 'Кіл'
-                      : hoveredEvent.isEarlyDeath
-                        ? 'Рання смерть (<25с)'
-                        : 'Смерть'}
-                  </span>
-                  <span className="mono radar-tooltip-round">
-                    R{hoveredEvent.roundNumber} · {(hoveredEvent.roundTimeSeconds ?? 0).toFixed(1)}с
-                  </span>
-                </div>
-
-                <div className="radar-tooltip-row">
-                  <span className="muted">Зброя:</span>
-                  <strong>
-                    {hoveredEvent.weapon}
-                    {hoveredEvent.isHeadshot ? ' (HS)' : ''}
-                  </strong>
-                </div>
-
-                {hoveredEvent.opponent && (
-                  <div className="radar-tooltip-row">
-                    <span className="muted">
-                      {hoveredEvent.isPlayerKill ? 'Жертва:' : 'Вбивця:'}
+              {viewMode === 'replay' && highlightedGrenade && highlightedSummaryText && (
+                <div className="radar-nade-banner">
+                  <div className="radar-nade-banner-top">
+                    <span className={`grenade-badge nade-${highlightedGrenade.type.toLowerCase()}`}>
+                      {highlightedGrenade.type}
                     </span>
-                    <span>{hoveredEvent.opponent}</span>
+                    <strong className="radar-nade-thrower">{highlightedGrenade.throwerName}</strong>
+                    <span className="mono muted">
+                      {highlightedSummaryText.throwClock} → {highlightedSummaryText.detClock}
+                    </span>
+                    {onClearHighlightedGrenade && (
+                      <button
+                        type="button"
+                        className="radar-nade-close"
+                        onClick={onClearHighlightedGrenade}
+                        aria-label="Скинути підсвічування гранати"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
+                  <div className="radar-nade-banner-sub mono">
+                    <span>{highlightedSummaryText.effect}</span>
+                    {highlightedSummaryText.bounces > 0 && (
+                      <span>· Відскоків: {highlightedSummaryText.bounces}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {hoveredEvent && (!isSplitView || hoveredFloor === 'upper') && (
+                <div
+                  className="radar-tooltip"
+                  style={{
+                    left: `${Math.min(
+                      Math.max(tooltipPos.x + 14, 12),
+                      (containerRef.current?.clientWidth || 460) - 210
+                    )}px`,
+                    top: `${Math.max(tooltipPos.y - 12, 12)}px`,
+                  }}
+                >
+                  <div className="radar-tooltip-head">
+                    <span
+                      className={`radar-tooltip-badge ${
+                        hoveredEvent.isPlayerKill
+                          ? 'kill'
+                          : hoveredEvent.isEarlyDeath
+                            ? 'early'
+                            : 'death'
+                      }`}
+                    >
+                      {hoveredEvent.isPlayerKill
+                        ? 'Кіл'
+                        : hoveredEvent.isEarlyDeath
+                          ? 'Рання смерть (<25с)'
+                          : 'Смерть'}
+                    </span>
+                    <span className="mono radar-tooltip-round">
+                      R{hoveredEvent.roundNumber} · {(hoveredEvent.roundTimeSeconds ?? 0).toFixed(1)}с
+                    </span>
+                  </div>
+
+                  <div className="radar-tooltip-row">
+                    <span className="muted">Зброя:</span>
+                    <strong>
+                      {hoveredEvent.weapon}
+                      {hoveredEvent.isHeadshot ? ' (HS)' : ''}
+                    </strong>
+                  </div>
+
+                  {hoveredEvent.opponent && (
+                    <div className="radar-tooltip-row">
+                      <span className="muted">
+                        {hoveredEvent.isPlayerKill ? 'Жертва:' : 'Вбивця:'}
+                      </span>
+                      <span>{hoveredEvent.opponent}</span>
+                    </div>
+                  )}
+
+                  {hoveredEvent.isOpening && (
+                    <div className="radar-tooltip-tag mono">
+                      {hoveredEvent.isPlayerKill ? 'OPEN KILL' : 'OPEN DEATH'}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {viewMode === 'heatmap' && hoveredHeatmapCluster && (!isSplitView || hoveredFloor === 'upper') && (
+                <div
+                  className="radar-tooltip heatmap-tooltip"
+                  style={{
+                    left: `${Math.min(
+                      Math.max(tooltipPos.x + 14, 12),
+                      (containerRef.current?.clientWidth || 460) - 225
+                    )}px`,
+                    top: `${Math.max(tooltipPos.y - 12, 12)}px`,
+                  }}
+                >
+                  <div className="radar-tooltip-head">
+                    <span
+                      className={`radar-tooltip-badge ${
+                        hoveredHeatmapCluster.deaths >= hoveredHeatmapCluster.kills ? 'death' : 'kill'
+                      }`}
+                    >
+                      Гаряча зона · {hoveredHeatmapCluster.total} подій
+                    </span>
+                  </div>
+                  {hoveredHeatmapCluster.deaths > 0 && (
+                    <div className="radar-tooltip-row">
+                      <span className="muted">Смертей тут:</span>
+                      <strong className="text-danger mono">{hoveredHeatmapCluster.deaths}</strong>
+                    </div>
+                  )}
+                  {hoveredHeatmapCluster.kills > 0 && (
+                    <div className="radar-tooltip-row">
+                      <span className="muted">Фрагів тут:</span>
+                      <strong className="text-good mono">{hoveredHeatmapCluster.kills}</strong>
+                    </div>
+                  )}
+                  <div className="radar-tooltip-row">
+                    <span className="muted">Раунди:</span>
+                    <span className="mono">
+                      {hoveredHeatmapCluster.rounds.map((r) => `R${r}`).join(', ')}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {isSplitView && multiLevelCfg && (
+              <div className="radar-canvas-wrap split-pane" ref={lowerContainerRef}>
+                <div className="radar-floor-badge floor-lower display-font">
+                  {multiLevelCfg.lowerBadge}
+                </div>
+
+                {useStaticRadarImg && !lowerImgError ? (
+                  <>
+                    <img
+                      src={multiLevelCfg.lowerImg}
+                      alt=""
+                      className="radar-bg-layer"
+                      draggable={false}
+                      onError={() => setLowerImgError(true)}
+                    />
+                    <div
+                      className={`radar-scrim-layer scrim-${viewMode}`}
+                      aria-hidden="true"
+                    />
+                  </>
+                ) : (
+                  <canvas
+                    ref={lowerBgCanvasRef}
+                    className="radar-bg-layer"
+                    aria-hidden="true"
+                  />
                 )}
 
-                {hoveredEvent.isOpening && (
-                  <div className="radar-tooltip-tag mono">
-                    {hoveredEvent.isPlayerKill ? 'OPEN KILL' : 'OPEN DEATH'}
-                  </div>
-                )}
-              </div>
-            )}
+                <canvas
+                  ref={lowerCanvasRef}
+                  className={`radar-canvas radar-fg-layer ${hoveredEvent || hoveredHeatmapCluster ? 'cursor-pointer' : ''}`}
+                  onMouseMove={(e) => handleMouseMove(e, 'lower')}
+                  onMouseLeave={handleMouseLeave}
+                />
 
-            {viewMode === 'heatmap' && hoveredHeatmapCluster && (
-              <div
-                className="radar-tooltip heatmap-tooltip"
-                style={{
-                  left: `${Math.min(
-                    Math.max(tooltipPos.x + 14, 12),
-                    (containerRef.current?.clientWidth || 460) - 225
-                  )}px`,
-                  top: `${Math.max(tooltipPos.y - 12, 12)}px`,
-                }}
-              >
-                <div className="radar-tooltip-head">
-                  <span
-                    className={`radar-tooltip-badge ${
-                      hoveredHeatmapCluster.deaths >= hoveredHeatmapCluster.kills ? 'death' : 'kill'
-                    }`}
+                {hoveredEvent && hoveredFloor === 'lower' && (
+                  <div
+                    className="radar-tooltip"
+                    style={{
+                      left: `${Math.min(
+                        Math.max(tooltipPos.x + 14, 12),
+                        (lowerContainerRef.current?.clientWidth || 360) - 210
+                      )}px`,
+                      top: `${Math.max(tooltipPos.y - 12, 12)}px`,
+                    }}
                   >
-                    Гаряча зона · {hoveredHeatmapCluster.total} подій
-                  </span>
-                </div>
-                {hoveredHeatmapCluster.deaths > 0 && (
-                  <div className="radar-tooltip-row">
-                    <span className="muted">Смертей тут:</span>
-                    <strong className="text-danger mono">{hoveredHeatmapCluster.deaths}</strong>
+                    <div className="radar-tooltip-head">
+                      <span
+                        className={`radar-tooltip-badge ${
+                          hoveredEvent.isPlayerKill
+                            ? 'kill'
+                            : hoveredEvent.isEarlyDeath
+                              ? 'early'
+                              : 'death'
+                        }`}
+                      >
+                        {hoveredEvent.isPlayerKill
+                          ? 'Кіл'
+                          : hoveredEvent.isEarlyDeath
+                            ? 'Рання смерть (<25с)'
+                            : 'Смерть'}
+                      </span>
+                      <span className="mono radar-tooltip-round">
+                        R{hoveredEvent.roundNumber} · {(hoveredEvent.roundTimeSeconds ?? 0).toFixed(1)}с
+                      </span>
+                    </div>
+                    <div className="radar-tooltip-row">
+                      <span className="muted">Зброя:</span>
+                      <strong>
+                        {hoveredEvent.weapon}
+                        {hoveredEvent.isHeadshot ? ' (HS)' : ''}
+                      </strong>
+                    </div>
+                    {hoveredEvent.opponent && (
+                      <div className="radar-tooltip-row">
+                        <span className="muted">
+                          {hoveredEvent.isPlayerKill ? 'Жертва:' : 'Вбивця:'}
+                        </span>
+                        <span>{hoveredEvent.opponent}</span>
+                      </div>
+                    )}
                   </div>
                 )}
-                {hoveredHeatmapCluster.kills > 0 && (
-                  <div className="radar-tooltip-row">
-                    <span className="muted">Фрагів тут:</span>
-                    <strong className="text-good mono">{hoveredHeatmapCluster.kills}</strong>
+
+                {viewMode === 'heatmap' && hoveredHeatmapCluster && hoveredFloor === 'lower' && (
+                  <div
+                    className="radar-tooltip heatmap-tooltip"
+                    style={{
+                      left: `${Math.min(
+                        Math.max(tooltipPos.x + 14, 12),
+                        (lowerContainerRef.current?.clientWidth || 360) - 225
+                      )}px`,
+                      top: `${Math.max(tooltipPos.y - 12, 12)}px`,
+                    }}
+                  >
+                    <div className="radar-tooltip-head">
+                      <span
+                        className={`radar-tooltip-badge ${
+                          hoveredHeatmapCluster.deaths >= hoveredHeatmapCluster.kills ? 'death' : 'kill'
+                        }`}
+                      >
+                        Гаряча зона · {hoveredHeatmapCluster.total} подій
+                      </span>
+                    </div>
+                    {hoveredHeatmapCluster.deaths > 0 && (
+                      <div className="radar-tooltip-row">
+                        <span className="muted">Смертей тут:</span>
+                        <strong className="text-danger mono">{hoveredHeatmapCluster.deaths}</strong>
+                      </div>
+                    )}
+                    {hoveredHeatmapCluster.kills > 0 && (
+                      <div className="radar-tooltip-row">
+                        <span className="muted">Фрагів тут:</span>
+                        <strong className="text-good mono">{hoveredHeatmapCluster.kills}</strong>
+                      </div>
+                    )}
+                    <div className="radar-tooltip-row">
+                      <span className="muted">Раунди:</span>
+                      <span className="mono">
+                        {hoveredHeatmapCluster.rounds.map((r) => `R${r}`).join(', ')}
+                      </span>
+                    </div>
                   </div>
                 )}
-                <div className="radar-tooltip-row">
-                  <span className="muted">Раунди:</span>
-                  <span className="mono">
-                    {hoveredHeatmapCluster.rounds.map((r) => `R${r}`).join(', ')}
-                  </span>
-                </div>
               </div>
             )}
           </div>
@@ -2740,8 +3173,11 @@ export default function RadarMap({
                 <span className="cl-item"><span className="cl-dot ct-dot" />CT</span>
                 <span className="cl-item"><span className="cl-dot t-dot" />T</span>
                 <span className="cl-item"><span className="cl-dot target-dot" />Ви</span>
-                {lowerLevelZThreshold !== null && (
+                {lowerLevelZThreshold !== null && !isSplitView && (
                   <span className="cl-item"><span className="mono">▼</span>Нижній рівень</span>
+                )}
+                {isSplitView && (
+                  <span className="cl-item"><span className="mono">↕</span>Між поверхами</span>
                 )}
                 <span className="cl-sep" />
                 <span className="cl-item"><span className="cl-c4-carry" />C4</span>

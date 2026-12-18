@@ -736,6 +736,18 @@ export const MAP_TACTICS_DATA = {
         warning:
           'Відкритий кут на Ramp: захід у рампу без флешки чи моліка на Headshot небезпечний через вузький коридор.',
       },
+      {
+        id: 'nuke-lower-awp-window',
+        name: 'Control Room / Window (B)',
+        floor: 'lower',
+        x: 535,
+        y: 485,
+        zoneX: 555,
+        zoneY: 575,
+        radius: 110,
+        warning:
+          'Відкрита лінія з Control Room / Window на B: вихід через Double Doors або Vent без смоку чи флешу потрапляє під опорника у вікні.',
+      },
     ],
     ratSpots: [
       {
@@ -783,6 +795,26 @@ export const MAP_TACTICS_DATA = {
         warning:
           'Ризик карману: кут Radio/Trophy на шляху до Ramp часто піджимають CT для швидкої інфи.',
       },
+      {
+        id: 'nuke-lower-rat-dark',
+        name: 'Dark / Back Site (B)',
+        floor: 'lower',
+        x: 615,
+        y: 540,
+        radius: 68,
+        warning:
+          'Ризик карману на B: позиція Dark за реактором не вибита моліком або HE — опорник може забрати в спину під час пленту.',
+      },
+      {
+        id: 'nuke-lower-rat-decon',
+        name: 'Decon / Single Door (B)',
+        floor: 'lower',
+        x: 610,
+        y: 620,
+        radius: 65,
+        warning:
+          'Ризик карману на B: біля Single Door / Decon може чекати ближній захисник із SMG — перевірте кут перед виходом.',
+      },
     ],
     smokeNuances: [
       {
@@ -811,6 +843,16 @@ export const MAP_TACTICS_DATA = {
         triggerRadius: 60,
         warning:
           'Нюанс смоку Heaven: верх перекрито, але опорник може дропнутися в Hell або зіграти впритул під Hut/Vent.',
+      },
+      {
+        id: 'nuke-lower-smoke-double',
+        name: 'Double Doors / Ramp Smoke (B)',
+        floor: 'lower',
+        x: 545,
+        y: 625,
+        triggerRadius: 62,
+        warning:
+          'Нюанс смоку на B: прохід закритий, але залишаються Window і темна зона за реактором — додайте молік у Dark або флеш.',
       },
     ],
   },
