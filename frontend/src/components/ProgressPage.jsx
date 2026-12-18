@@ -421,8 +421,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                 >
                   <defs>
                     <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgba(255, 42, 68, 0.34)" />
-                      <stop offset="100%" stopColor="rgba(255, 42, 68, 0.0)" />
+                      <stop offset="0%" stopColor="rgba(94, 143, 212, 0.14)" />
+                      <stop offset="100%" stopColor="rgba(94, 143, 212, 0.0)" />
                     </linearGradient>
                   </defs>
 
@@ -434,16 +434,17 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                         y1={t.y}
                         x2={W - PAD_R}
                         y2={t.y}
-                        stroke="rgba(255,255,255,0.06)"
+                        stroke="rgba(255, 255, 255, 0.06)"
                         strokeWidth="1"
                       />
                       <text
                         x={PAD_L - 8}
                         y={t.y + 3}
                         textAnchor="end"
-                        fill="#6B7487"
+                        fill="#7c8597"
                         fontSize="10"
                         fontFamily="JetBrains Mono, monospace"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
                       >
                         {Math.round(t.val)}
                       </text>
@@ -456,8 +457,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     y1={chartData.avgY}
                     x2={W - PAD_R}
                     y2={chartData.avgY}
-                    stroke="rgba(56, 189, 248, 0.45)"
-                    strokeWidth="1.2"
+                    stroke="rgba(154, 163, 178, 0.36)"
+                    strokeWidth="1.1"
                     strokeDasharray="5 4"
                   />
 
@@ -468,8 +469,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                   <path
                     d={chartData.linePath}
                     fill="none"
-                    stroke="#FF2A44"
-                    strokeWidth="2.6"
+                    stroke="#5e8fd4"
+                    strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
@@ -479,10 +480,10 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     const isHov = hoveredIdx === pt.idx;
                     const dotColor =
                       pt.entry.result === 'Win'
-                        ? '#10B981'
+                        ? '#4fa87e'
                         : pt.entry.result === 'Loss'
-                          ? '#FF2A44'
-                          : '#F59E0B';
+                          ? '#d4636e'
+                          : '#d19a4c';
                     return (
                       <g
                         key={pt.entry.id}
@@ -496,26 +497,27 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                             y1={PAD_T}
                             x2={pt.x}
                             y2={PAD_T + innerH}
-                            stroke="rgba(255, 42, 68, 0.3)"
+                            stroke="rgba(255, 255, 255, 0.14)"
                             strokeWidth="1"
                           />
                         )}
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={isHov ? 6.5 : 4.5}
+                          r={isHov ? 5.5 : 4}
                           fill={dotColor}
-                          stroke="#08090D"
-                          strokeWidth="2"
+                          stroke="#16191f"
+                          strokeWidth="1.8"
                         />
                         <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
                         <text
                           x={pt.x}
                           y={H - 12}
                           textAnchor="middle"
-                          fill={isHov ? '#F8FAFC' : '#6B7487'}
+                          fill={isHov ? '#eceff4' : '#7c8597'}
                           fontSize="9.5"
                           fontFamily="JetBrains Mono, monospace"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
                         >
                           {formatDateShort(pt.entry.analyzedAtUtc)}
                         </text>

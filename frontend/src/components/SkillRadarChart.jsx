@@ -14,16 +14,16 @@ function polarPoint(angleDeg, radius) {
 }
 
 function getToneColor(val) {
-  if (val >= 75) return '#10B981';
-  if (val >= 55) return '#F59E0B';
-  return '#FF2A44';
+  if (val >= 75) return '#6ec29a';
+  if (val >= 55) return '#e0b16c';
+  return '#e2828c';
 }
 
 function getMetricToneColor(tone) {
-  if (tone === 'good') return '#10B981';
-  if (tone === 'warning') return '#F59E0B';
-  if (tone === 'danger') return '#FF4D63';
-  return '#E2E8F0';
+  if (tone === 'good') return '#6ec29a';
+  if (tone === 'warning') return '#e0b16c';
+  if (tone === 'danger') return '#e2828c';
+  return '#eceff4';
 }
 
 export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
@@ -136,28 +136,7 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
           role="img"
           aria-label={`Павутинка скілу: Aim ${axes[0].display}, Positioning ${axes[1].display}, Utility ${axes[2].display}, Impact ${axes[3].display}, KAST ${axes[4].display}`}
         >
-          <defs>
-            <filter id="skillNeonGlow" x="-35%" y="-35%" width="170%" height="170%">
-              <feGaussianBlur stdDeviation="3.5" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            <filter id="vertexGlow" x="-80%" y="-80%" width="260%" height="260%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            <radialGradient id="skillPolyFill" cx="50%" cy="50%" r="60%">
-              <stop offset="0%" stopColor="rgba(255, 42, 68, 0.36)" />
-              <stop offset="100%" stopColor="rgba(255, 42, 68, 0.18)" />
-            </radialGradient>
-          </defs>
-
-          {/* Concentric pentagon graphite grid */}
+          {/* Concentric pentagon matte grid */}
           {GRID_LEVELS.map((lvl) => {
             const r = (lvl / 100) * MAX_R;
             const ringPts = axes
@@ -171,13 +150,13 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
               <polygon
                 key={lvl}
                 points={ringPts}
-                fill={isOuter ? 'rgba(8, 9, 13, 0.45)' : 'none'}
+                fill={isOuter ? '#14171d' : 'none'}
                 stroke={
                   isOuter
-                    ? 'rgba(255, 255, 255, 0.14)'
+                    ? 'rgba(255, 255, 255, 0.13)'
                     : 'rgba(255, 255, 255, 0.065)'
                 }
-                strokeWidth={isOuter ? 1.25 : 1}
+                strokeWidth={isOuter ? 1.15 : 1}
               />
             );
           })}
@@ -195,10 +174,10 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 y2={outer.y}
                 stroke={
                   isActive
-                    ? 'rgba(255, 42, 68, 0.65)'
-                    : 'rgba(255, 255, 255, 0.08)'
+                    ? 'rgba(94, 143, 212, 0.58)'
+                    : 'rgba(255, 255, 255, 0.075)'
                 }
-                strokeWidth={isActive ? 1.8 : 1}
+                strokeWidth={isActive ? 1.4 : 1}
               />
             );
           })}
@@ -209,25 +188,25 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
               key={`lvl-${lvl}`}
               x={CX + 5}
               y={CY - (lvl / 100) * MAX_R + 3}
-              fill="rgba(148, 163, 184, 0.42)"
+              fill="#7c8597"
               fontSize="9"
               fontFamily="JetBrains Mono, monospace"
+              style={{ fontVariantNumeric: 'tabular-nums' }}
             >
               {lvl}
             </text>
           ))}
 
-          {/* Skill Polygon */}
+          {/* Matte Skill Polygon */}
           <polygon
             points={polygonPointsAttr}
-            fill="rgba(255, 42, 68, 0.25)"
-            stroke="#FF2A44"
-            strokeWidth="2.4"
+            fill="rgba(94, 143, 212, 0.18)"
+            stroke="#5e8fd4"
+            strokeWidth="1.8"
             strokeLinejoin="round"
-            filter="url(#skillNeonGlow)"
           />
 
-          {/* Glowing Vertex Dots */}
+          {/* Matte Vertex Dots */}
           {dataPoints.map((pt, idx) => {
             const axis = axes[idx];
             const isActive = hoveredIdx === idx;
@@ -243,19 +222,22 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 role="button"
                 aria-label={`${axis.label}: ${axis.display}`}
               >
+                {isActive && (
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r="8.5"
+                    fill="rgba(94, 143, 212, 0.16)"
+                    stroke="rgba(94, 143, 212, 0.42)"
+                    strokeWidth="1"
+                  />
+                )}
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isActive ? 12 : 7.5}
-                  fill="rgba(255, 42, 68, 0.28)"
-                  filter="url(#vertexGlow)"
-                />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={isActive ? 5.6 : 4.2}
-                  fill="#FF2A44"
-                  stroke="#FFFFFF"
+                  r={isActive ? 4.8 : 3.6}
+                  fill="#5e8fd4"
+                  stroke="#1b1f27"
                   strokeWidth="1.6"
                 />
                 <circle
@@ -288,11 +270,11 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                   x={lx}
                   y={ly - 5}
                   textAnchor={a.anchor}
-                  fill={isActive ? '#FFFFFF' : '#9AA4B6'}
-                  fontSize="11"
-                  fontWeight="700"
-                  letterSpacing="0.06em"
-                  fontFamily="Chakra Petch, Inter, sans-serif"
+                  fill={isActive ? '#eceff4' : '#9aa3b2'}
+                  fontSize="10.5"
+                  fontWeight="600"
+                  letterSpacing="0.04em"
+                  fontFamily="Inter, -apple-system, BlinkMacSystemFont, sans-serif"
                 >
                   {a.label}
                 </text>
@@ -301,9 +283,10 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                   y={ly + 12}
                   textAnchor={a.anchor}
                   fill={valColor}
-                  fontSize="14.5"
-                  fontWeight="700"
-                  fontFamily="Chakra Petch, JetBrains Mono, sans-serif"
+                  fontSize="14"
+                  fontWeight="600"
+                  fontFamily="Inter, JetBrains Mono, sans-serif"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
                   {a.display}
                 </text>
@@ -312,7 +295,7 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
           })}
         </svg>
 
-        {/* Rich Dark Glass Formula Breakdown Tooltip */}
+        {/* Matte Formula Breakdown Tooltip */}
         {hoveredAxis && (
           <div
             className={`skill-radar-tooltip pos-${hoveredAxis.tooltipPos}`}
