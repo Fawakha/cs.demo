@@ -3081,6 +3081,18 @@ export default function RadarMap({
                   />
 
                   <div className="scrubber-overlay-pins">
+                    {(activeRoundReplay.grenades || []).map((g, idx) => {
+                      const { det } = getGrenadeTimings(g);
+                      const pct = Math.min(99, Math.max(1, (det / timelineMax) * 100));
+                      return (
+                        <span
+                          key={`g-${idx}`}
+                          className={`scrubber-nade nade-dot-${(g.type || '').toLowerCase()}`}
+                          style={{ left: `${pct}%` }}
+                          aria-hidden="true"
+                        />
+                      );
+                    })}
                     {timelineMarkers.map((m) => (
                       <button
                         key={m.id}
@@ -3121,24 +3133,6 @@ export default function RadarMap({
                     ))}
                   </div>
                 </div>
-
-                {/* Subtle grenade detonation tick strip below slider */}
-                {(activeRoundReplay.grenades || []).length > 0 && (
-                  <div className="scrubber-nade-strip" aria-hidden="true">
-                    {(activeRoundReplay.grenades || []).map((g, idx) => {
-                      const { det } = getGrenadeTimings(g);
-                      const pct = Math.min(99, Math.max(1, (det / timelineMax) * 100));
-                      return (
-                        <span
-                          key={`g-${idx}`}
-                          className={`scrubber-nade nade-dot-${(g.type || '').toLowerCase()}`}
-                          style={{ left: `${pct}%` }}
-                          title={`${formatClock(det)} · ${g.type} (${g.throwerName})`}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
 
                 <div className="scrubber-bottom-row">
                   <div className="scrubber-ticks mono tabular">

@@ -442,8 +442,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                 >
                   <defs>
                     <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgba(94, 143, 212, 0.14)" />
-                      <stop offset="100%" stopColor="rgba(94, 143, 212, 0.0)" />
+                      <stop offset="0%" stopColor="rgba(255, 255, 255, 0.14)" />
+                      <stop offset="100%" stopColor="rgba(255, 255, 255, 0.0)" />
                     </linearGradient>
                   </defs>
 
@@ -462,7 +462,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                         x={PAD_L - 8}
                         y={t.y + 3}
                         textAnchor="end"
-                        fill="#7c8597"
+                        fill="#a3a3a3"
                         fontSize="10"
                         fontFamily="JetBrains Mono, monospace"
                         style={{ fontVariantNumeric: 'tabular-nums' }}
@@ -478,7 +478,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     y1={chartData.avgY}
                     x2={W - PAD_R}
                     y2={chartData.avgY}
-                    stroke="rgba(154, 163, 178, 0.36)"
+                    stroke="rgba(255, 255, 255, 0.28)"
                     strokeWidth="1.1"
                     strokeDasharray="5 4"
                   />
@@ -490,7 +490,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                   <path
                     d={chartData.linePath}
                     fill="none"
-                    stroke="#5e8fd4"
+                    stroke="#ffffff"
                     strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -533,7 +533,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                           cy={pt.y}
                           r={isHov ? 5.5 : 4}
                           fill={dotColor}
-                          stroke="#16191f"
+                          stroke="#0a0a0a"
                           strokeWidth="1.8"
                         />
                         <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
@@ -541,7 +541,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                           x={pt.x}
                           y={H - 12}
                           textAnchor="middle"
-                          fill={isHov ? '#eceff4' : '#7c8597'}
+                          fill={isHov ? '#ffffff' : '#a3a3a3'}
                           fontSize="9.5"
                           fontFamily="JetBrains Mono, monospace"
                           style={{ fontVariantNumeric: 'tabular-nums' }}

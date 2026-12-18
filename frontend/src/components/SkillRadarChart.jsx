@@ -174,8 +174,8 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                 y2={outer.y}
                 stroke={
                   isActive
-                    ? 'rgba(94, 143, 212, 0.58)'
-                    : 'rgba(255, 255, 255, 0.075)'
+                    ? 'rgba(255, 255, 255, 0.6)'
+                    : 'rgba(255, 255, 255, 0.1)'
                 }
                 strokeWidth={isActive ? 1.4 : 1}
               />
@@ -188,7 +188,7 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
               key={`lvl-${lvl}`}
               x={CX + 5}
               y={CY - (lvl / 100) * MAX_R + 3}
-              fill="#7c8597"
+              fill="#a3a3a3"
               fontSize="9"
               fontFamily="JetBrains Mono, monospace"
               style={{ fontVariantNumeric: 'tabular-nums' }}
@@ -200,8 +200,8 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
           {/* Matte Skill Polygon */}
           <polygon
             points={polygonPointsAttr}
-            fill="rgba(94, 143, 212, 0.18)"
-            stroke="#5e8fd4"
+            fill="rgba(255, 255, 255, 0.14)"
+            stroke="#ffffff"
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
@@ -227,8 +227,8 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                     cx={pt.x}
                     cy={pt.y}
                     r="8.5"
-                    fill="rgba(94, 143, 212, 0.16)"
-                    stroke="rgba(94, 143, 212, 0.42)"
+                    fill="rgba(255, 255, 255, 0.14)"
+                    stroke="rgba(255, 255, 255, 0.5)"
                     strokeWidth="1"
                   />
                 )}
@@ -236,8 +236,8 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                   cx={pt.x}
                   cy={pt.y}
                   r={isActive ? 4.8 : 3.6}
-                  fill="#5e8fd4"
-                  stroke="#1b1f27"
+                  fill="#ffffff"
+                  stroke="#121212"
                   strokeWidth="1.6"
                 />
                 <circle
@@ -270,7 +270,7 @@ export default function SkillRadarChart({ skillProfile, kastPercent = 0 }) {
                   x={lx}
                   y={ly - 5}
                   textAnchor={a.anchor}
-                  fill={isActive ? '#eceff4' : '#9aa3b2'}
+                  fill={isActive ? '#ffffff' : '#a3a3a3'}
                   fontSize="10.5"
                   fontWeight="600"
                   letterSpacing="0.04em"
