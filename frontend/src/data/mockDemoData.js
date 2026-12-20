@@ -1847,6 +1847,36 @@ MOCK_DEMO_ANALYSIS.radarEvents.forEach((ev) => {
   if (ev.victimX != null && ev.victimZ == null) ev.victimZ = -160;
 });
 
+function buildMockFireCells(x, y, z, detSec, endSec) {
+  const offsets = [
+    { dt: 0.0, dx: 0, dy: 0 },
+    { dt: 0.16, dx: 34, dy: -16 },
+    { dt: 0.30, dx: -32, dy: 18 },
+    { dt: 0.46, dx: 18, dy: 38 },
+    { dt: 0.62, dx: -26, dy: -36 },
+    { dt: 0.78, dx: 54, dy: 14 },
+    { dt: 0.96, dx: -52, dy: -8 },
+    { dt: 1.14, dx: -8, dy: 52 },
+    { dt: 1.32, dx: 40, dy: -42 },
+  ];
+  return offsets.map((o) => ({
+    x: Math.round((x + o.dx) * 10) / 10,
+    y: Math.round((y + o.dy) * 10) / 10,
+    z: Math.round(z ?? -155),
+    igniteTimeSeconds: Math.round((detSec + o.dt) * 100) / 100,
+    extinguishTimeSeconds: Math.round(endSec * 100) / 100,
+  }));
+}
+
+function classifyMockWeapon(name) {
+  const w = (name || '').toLowerCase();
+  if (w === 'c4') return 'c4';
+  if (w === 'knife') return 'knife';
+  if (w === 'smoke' || w === 'flash' || w === 'he' || w === 'molotov' || w === 'incendiary') return 'grenade';
+  if (w === 'usp-s' || w === 'glock-18' || w === 'deagle' || w === 'p250' || w === 'p2000') return 'secondary';
+  return 'primary';
+}
+
 MOCK_DEMO_ANALYSIS.roundReplays.forEach((rr) => {
   if (rr.bombState && rr.bombState.plantX != null && rr.bombState.plantZ == null) {
     rr.bombState.plantZ = -168;
@@ -1855,6 +1885,17 @@ MOCK_DEMO_ANALYSIS.roundReplays.forEach((rr) => {
     if (g.z == null) g.z = -155;
     if (g.throwZ == null) g.throwZ = -140;
     if (g.endZ == null) g.endZ = -155;
+    if (g.expireTimeSeconds == null) g.expireTimeSeconds = g.endTimeSeconds ?? g.endSeconds;
+    if (g.extinguishedBySmoke == null) g.extinguishedBySmoke = false;
+    if (g.type === 'Molotov' && (!g.fireCells || g.fireCells.length === 0)) {
+      g.fireCells = buildMockFireCells(
+        g.x,
+        g.y,
+        g.z,
+        g.detonateTimeSeconds ?? g.startSeconds ?? 0,
+        g.expireTimeSeconds ?? g.endTimeSeconds ?? 0
+      );
+    }
     (g.trajectory || []).forEach((tp) => {
       if (tp.z == null) tp.z = -120;
     });
@@ -1863,6 +1904,192 @@ MOCK_DEMO_ANALYSIS.roundReplays.forEach((rr) => {
     if (k.attackerX != null && k.attackerZ == null) k.attackerZ = -160;
     if (k.victimX != null && k.victimZ == null) k.victimZ = -160;
   });
+
+  // Generate realistic multi-shot bullet tracers for every duel + suppression bursts
+  const tracers = [];
+  (rr.kills || []).forEach((k, idx) => {
+    if (k.attackerX == null || k.victimX == null) return;
+    const isSniper = k.weapon === 'AWP' || k.weapon === 'SSG 08';
+    const dx = k.victimX - k.attackerX;
+    const dy = k.victimY - k.attackerY;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const px = -dy / len;
+    const py = dx / len;
+    const burstCount = isSniper ? 1 : k.isHeadshot ? 3 : 4;
+
+    for (let s = burstCount - 1; s >= 0; s--) {
+      const shotT = Math.max(0.2, Math.round((k.timeSeconds - s * 0.14) * 100) / 100);
+      const spread = s === 0 ? 0 : ((s % 2 === 0 ? 1 : -1) * (22 + ((idx * 17 + s * 13) % 34)));
+      const overShoot = s === 0 ? 1.0 : 1.08;
+      tracers.push({
+        timeSeconds: shotT,
+        shooterSteamId: k.attackerSteamId,
+        team: k.attackerTeam,
+        weapon: k.weapon,
+        startX: Math.round(k.attackerX),
+        startY: Math.round(k.attackerY),
+        startZ: Math.round(k.attackerZ ?? -160),
+        endX: Math.round(k.attackerX + dx * overShoot + px * spread),
+        endY: Math.round(k.attackerY + dy * overShoot + py * spread),
+        endZ: Math.round(k.victimZ ?? -160),
+      });
+    }
+
+    // Victim return fire ~0.22s before dying (makes gunfights look alive!)
+    if (!isSniper && idx % 2 === 0) {
+      const retT = Math.max(0.2, Math.round((k.timeSeconds - 0.22) * 100) / 100);
+      tracers.push({
+        timeSeconds: retT,
+        shooterSteamId: k.victimSteamId,
+        team: k.victimTeam,
+        weapon: k.victimTeam === 'T' ? 'AK-47' : 'M4A1-S',
+        startX: Math.round(k.victimX),
+        startY: Math.round(k.victimY),
+        startZ: Math.round(k.victimZ ?? -160),
+        endX: Math.round(k.attackerX + px * 48),
+        endY: Math.round(k.attackerY + py * 48),
+        endZ: Math.round(k.attackerZ ?? -160),
+      });
+    }
+  });
+  tracers.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  rr.bulletTracers = tracers;
+
+  // Build synchronized LoadoutFrames (keyframes on change) + activeItemCategory on player frames
+  const isPistol = rr.buyType === 'Pistol';
+  const isForce = rr.buyType === 'Force';
+  const frames = rr.frames || [];
+  const firstFrame = frames[0];
+  const baseRoster = (firstFrame?.players || []).map((p, idx) => {
+    const isCT = p.team === 'CT';
+    const defaultSec = isCT ? (p.activeWeapon === 'AWP' ? 'Deagle' : 'USP-S') : (p.activeWeapon === 'AWP' ? 'P250' : 'Glock-18');
+    const isPistolPrimary = p.activeWeapon === 'USP-S' || p.activeWeapon === 'Glock-18';
+    const primaryWeapon = isPistolPrimary ? '' : p.activeWeapon;
+    const secondaryWeapon = isPistolPrimary ? p.activeWeapon : defaultSec;
+    const baseMoney = isPistol
+      ? [150, 150, 0, 150, 300][idx % 5]
+      : isForce
+        ? [450, 850, 1100, 300, 1650][idx % 5]
+        : [3450, 2150, 4800, 1900, 5200][idx % 5];
+
+    const startNades = isPistol
+      ? idx === 0
+        ? { smoke: 1, flash: 1, he: 0, molotov: 0 }
+        : idx === 7
+          ? { smoke: 0, flash: 1, he: 0, molotov: 0 }
+          : { smoke: 0, flash: 0, he: 0, molotov: 0 }
+      : {
+          smoke: 1,
+          flash: idx % 2 === 0 ? 2 : 1,
+          he: idx % 3 === 0 ? 1 : 0,
+          molotov: idx === 0 || idx === 5 ? 1 : 0,
+        };
+
+    // Ensure every player who actually throws a grenade in this mock round starts with at least enough in inventory
+    for (const g of rr.grenades || []) {
+      if (g.throwerSteamId !== p.steamId) continue;
+      if (g.type === 'Smoke') startNades.smoke = Math.max(startNades.smoke, 1);
+      if (g.type === 'Flash') startNades.flash = Math.max(startNades.flash, 1);
+      if (g.type === 'HE') startNades.he = Math.max(startNades.he, 1);
+      if (g.type === 'Molotov') startNades.molotov = Math.max(startNades.molotov, 1);
+    }
+
+    return {
+      steamId: p.steamId,
+      name: p.name,
+      team: p.team,
+      primaryWeapon,
+      secondaryWeapon,
+      armor: isPistol ? (idx % 2 === 0 ? 100 : 0) : 100,
+      hasHelmet: !isPistol,
+      hasDefuseKit: isCT && !isPistol && (idx === 0 || idx === 2 || idx === 3),
+      money: baseMoney,
+      startNades,
+    };
+  });
+
+  const rosterMap = new Map(baseRoster.map((r) => [r.steamId, r]));
+  const plantTime = rr.bombState?.plantTimeSeconds ?? null;
+  const planterId = rr.bombState?.planterSteamId ?? null;
+  const lastSig = new Map();
+  const loadoutFrames = [];
+
+  for (const frame of frames) {
+    const t = frame.timeSeconds;
+    const aliveById = new Map((frame.players || []).map((p) => [p.steamId, p]));
+
+    for (const base of baseRoster) {
+      const live = aliveById.get(base.steamId);
+      const isAlive = Boolean(live);
+
+      // Compute remaining grenades after throws up to time t
+      const rem = { ...base.startNades };
+      let holdingNade = null;
+      for (const g of rr.grenades || []) {
+        if (g.throwerSteamId !== base.steamId) continue;
+        const throwT = g.throwTimeSeconds ?? (g.detonateTimeSeconds - 1.2);
+        if (t >= throwT) {
+          if (g.type === 'Smoke' && rem.smoke > 0) rem.smoke--;
+          if (g.type === 'Flash' && rem.flash > 0) rem.flash--;
+          if (g.type === 'HE' && rem.he > 0) rem.he--;
+          if (g.type === 'Molotov' && rem.molotov > 0) rem.molotov--;
+        } else if (t >= throwT - 1.35 && t < throwT) {
+          holdingNade = g.type === 'Molotov' && base.team === 'CT' ? 'Incendiary' : g.type;
+        }
+      }
+
+      let activeWeapon = '';
+      let activeItemCategory = 'knife';
+      let hasC4 = false;
+
+      if (isAlive) {
+        hasC4 = Boolean(live.hasBomb) && (plantTime == null || t < plantTime);
+        if (hasC4 && planterId === base.steamId && plantTime != null && t >= plantTime - 3.2 && t < plantTime) {
+          activeWeapon = 'C4';
+          activeItemCategory = 'c4';
+        } else if (holdingNade) {
+          activeWeapon = holdingNade;
+          activeItemCategory = 'grenade';
+        } else if (t < 4.25) {
+          activeWeapon = 'Knife';
+          activeItemCategory = 'knife';
+        } else {
+          activeWeapon = base.primaryWeapon || base.secondaryWeapon || live.activeWeapon || 'Knife';
+          activeItemCategory = classifyMockWeapon(activeWeapon);
+        }
+
+        // Sync frame player marker so canvas active-item icon matches HUD 1:1
+        live.activeWeapon = activeWeapon;
+        live.activeItemCategory = activeItemCategory;
+      }
+
+      const hp = isAlive ? live.hp : 0;
+      const sig = `${isAlive ? 1 : 0}|${hp}|${hasC4 ? 1 : 0}|${activeWeapon}|${activeItemCategory}|${rem.smoke},${rem.flash},${rem.he},${rem.molotov}`;
+      if (t === 0 || lastSig.get(base.steamId) !== sig) {
+        lastSig.set(base.steamId, sig);
+        loadoutFrames.push({
+          timeSeconds: t,
+          steamId: base.steamId,
+          team: base.team,
+          name: base.name,
+          isAlive,
+          health: hp,
+          armor: isAlive ? base.armor : 0,
+          hasHelmet: isAlive ? base.hasHelmet : false,
+          hasDefuseKit: isAlive ? base.hasDefuseKit : false,
+          hasC4,
+          money: base.money,
+          primaryWeapon: isAlive ? base.primaryWeapon : '',
+          secondaryWeapon: isAlive ? base.secondaryWeapon : '',
+          activeWeapon,
+          activeItemCategory,
+          grenades: isAlive ? rem : { smoke: 0, flash: 0, he: 0, molotov: 0 },
+        });
+      }
+    }
+  }
+
+  rr.loadoutFrames = loadoutFrames;
 });
 
 MOCK_DEMO_ANALYSIS.heatmapPoints = MOCK_DEMO_ANALYSIS.radarEvents

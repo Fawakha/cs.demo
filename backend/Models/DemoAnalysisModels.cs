@@ -296,6 +296,8 @@ public sealed class RoundReplayData
     public List<RoundGrenadeEvent> Grenades { get; set; } = new();
     public List<RoundReplayKill> Kills { get; set; } = new();
     public List<RoundBlindEvent> BlindEvents { get; set; } = new();
+    public List<BulletTracerEvent> BulletTracers { get; set; } = new();
+    public List<LoadoutKeyframe> LoadoutFrames { get; set; } = new();
 }
 
 public sealed class RoundBombState
@@ -354,6 +356,7 @@ public sealed class ReplayPlayerState
     public int Hp { get; set; }
     public bool IsAlive { get; set; }
     public string ActiveWeapon { get; set; } = string.Empty;
+    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4"
     public bool IsFlashed { get; set; }
     public bool HasBomb { get; set; }
 }
@@ -372,6 +375,57 @@ public sealed class GrenadeBouncePoint
     public float Y { get; set; }
 }
 
+public sealed class FireCellInfo
+{
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float Z { get; set; }
+    public double IgniteTimeSeconds { get; set; }
+    public double ExtinguishTimeSeconds { get; set; }
+}
+
+public sealed class BulletTracerEvent
+{
+    public double TimeSeconds { get; set; }
+    public string ShooterSteamId { get; set; } = string.Empty;
+    public string Team { get; set; } = "Unknown";
+    public string Weapon { get; set; } = string.Empty;
+    public float StartX { get; set; }
+    public float StartY { get; set; }
+    public float StartZ { get; set; }
+    public float EndX { get; set; }
+    public float EndY { get; set; }
+    public float EndZ { get; set; }
+}
+
+public sealed class PlayerGrenadeInventory
+{
+    public int Smoke { get; set; }
+    public int Flash { get; set; }
+    public int He { get; set; }
+    public int Molotov { get; set; }
+}
+
+public sealed class LoadoutKeyframe
+{
+    public double TimeSeconds { get; set; }
+    public string SteamId { get; set; } = string.Empty;
+    public string Team { get; set; } = "Unknown";
+    public string Name { get; set; } = string.Empty;
+    public bool IsAlive { get; set; }
+    public int Health { get; set; }
+    public int Armor { get; set; }
+    public bool HasHelmet { get; set; }
+    public bool HasDefuseKit { get; set; }
+    public bool HasC4 { get; set; }
+    public int Money { get; set; }
+    public string PrimaryWeapon { get; set; } = string.Empty;
+    public string SecondaryWeapon { get; set; } = string.Empty;
+    public string ActiveWeapon { get; set; } = string.Empty;
+    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4"
+    public PlayerGrenadeInventory Grenades { get; set; } = new();
+}
+
 public sealed class RoundGrenadeEvent
 {
     public string Id { get; set; } = string.Empty;
@@ -384,13 +438,16 @@ public sealed class RoundGrenadeEvent
     public double ThrowTimeSeconds { get; set; }
     public double DetonateTimeSeconds { get; set; }
     public double EndTimeSeconds { get; set; }
+    public double ExpireTimeSeconds { get; set; }
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
+    public bool ExtinguishedBySmoke { get; set; }
     public string ThrowerSteamId { get; set; } = string.Empty;
     public string ThrowerName { get; set; } = string.Empty;
     public string ThrowerTeam { get; set; } = "Unknown";
     public bool IsTargetPlayer { get; set; }
     public int Damage { get; set; }
+    public List<FireCellInfo> FireCells { get; set; } = new();
     public List<FlashedEnemyInfo> FlashedEnemies { get; set; } = new();
     public List<GrenadeTrajectoryPoint> Trajectory { get; set; } = new();
     public List<GrenadeBouncePoint> Bounces { get; set; } = new();

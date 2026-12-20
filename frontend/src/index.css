@@ -7056,3 +7056,360 @@ a:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Live Team Loadout HUD & Bullet Tracer Legend (Pure Monochrome v2.4)
+   ========================================================================== */
+
+.cl-line.line-tracer {
+  border-top: 2px solid #ffffff;
+}
+
+.radar-sidebar .killfeed-panel {
+  max-height: 264px;
+}
+
+.loadout-hud-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.loadout-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.loadout-hud-title {
+  margin: 0;
+}
+
+.loadout-live-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.lh-team-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lh-team-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.lh-team-label {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lh-team-label.side-ct {
+  color: var(--ct-color);
+}
+
+.lh-team-label.side-t {
+  color: var(--t-color);
+}
+
+.lh-team-money {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.lh-player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lh-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 8px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--border);
+  overflow: hidden;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.lh-row.side-ct {
+  border-left-color: var(--ct-color);
+}
+
+.lh-row.side-t {
+  border-left-color: var(--t-color);
+}
+
+.lh-row.is-target {
+  background: var(--bg-subsurface);
+  border-color: var(--border-strong);
+  border-left: 2px solid #ffffff;
+}
+
+.lh-row.is-dead {
+  opacity: 0.35;
+  padding: 4px 8px;
+  background: var(--bg-inset);
+}
+
+.lh-hp-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+  transition: width 0.12s linear;
+}
+
+.lh-hp-bar.hp-high {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.lh-hp-bar.hp-mid {
+  background: var(--t-color);
+}
+
+.lh-hp-bar.hp-low {
+  background: var(--accent-red);
+}
+
+.lh-row.is-target .lh-hp-bar.hp-high {
+  background: #ffffff;
+}
+
+.lh-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-hp {
+  width: 24px;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.lh-hp.hp-mid {
+  color: var(--t-color);
+}
+
+.lh-hp.hp-low {
+  color: var(--accent-red);
+}
+
+.lh-hp.is-dead {
+  color: var(--text-muted);
+}
+
+.lh-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.lh-name.is-target {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.lh-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+}
+
+.lh-armor {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.lh-armor.has-helmet {
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+.lh-kit {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(110, 168, 216, 0.14);
+  border: 1px solid rgba(110, 168, 216, 0.4);
+  color: var(--ct-color);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.lh-c4 {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #facc15;
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.lh-c4.is-held {
+  background: rgba(250, 204, 21, 0.24);
+  border: 1.5px solid #ffffff;
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.lh-money {
+  color: var(--text-muted);
+  font-weight: 600;
+  min-width: 44px;
+  text-align: right;
+}
+
+.lh-row-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 30px;
+}
+
+.lh-weapons {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lh-item {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.675rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.lh-item.lh-sec {
+  color: var(--text-muted);
+  background: var(--bg-inset);
+}
+
+.lh-item.lh-knife {
+  color: var(--text-secondary);
+}
+
+.lh-item.is-held {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1.5px solid #ffffff;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.lh-nades {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.lh-nade {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.625rem;
+  font-weight: 700;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.lh-nade.nade-s {
+  color: #d4d8e0;
+  border-color: rgba(212, 216, 224, 0.3);
+}
+
+.lh-nade.nade-f {
+  color: #fef08a;
+  border-color: rgba(254, 240, 138, 0.32);
+}
+
+.lh-nade.nade-h {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.32);
+}
+
+.lh-nade.nade-m {
+  color: #fb923c;
+  border-color: rgba(251, 146, 60, 0.34);
+}
+
+.lh-nade.is-held {
+  background: rgba(255, 255, 255, 0.18);
+  border: 1.5px solid #ffffff;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+/* Compact adjustments in 2-floor Split View sidebar (288px width) */
+.radar-body.is-split-view .loadout-hud-panel {
+  padding: 9px;
+  gap: 6px;
+}
+
+.radar-body.is-split-view .lh-row {
+  padding: 4px 6px 5px;
+}
+
+.radar-body.is-split-view .lh-row-bot {
+  padding-left: 0;
+}
+
+.radar-body.is-split-view .lh-money {
+  min-width: 38px;
+  font-size: 0.65rem;
+}
