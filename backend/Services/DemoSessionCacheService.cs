@@ -45,9 +45,18 @@ public sealed class DemoSessionCacheService : IDisposable
 
     private readonly object _gate = new();
     private CachedDemoSession? _current;
+    private long _nextUploadSequence;
+    private long _currentSequence;
 
-    public string StoreSession(string demFilePath, string displayFileName, string fileSha256)
+    public long BeginUploadSequence() => Interlocked.Increment(ref _nextUploadSequence);
+
+    public string? StoreSession(
+        string demFilePath,
+        string displayFileName,
+        string fileSha256,
+        long? uploadSequence = null)
     {
+        var seq = uploadSequence ?? Interlocked.Increment(ref _nextUploadSequence);
         var sessionId = Guid.NewGuid().ToString("N");
         var next = new CachedDemoSession
         {
@@ -61,6 +70,11 @@ public sealed class DemoSessionCacheService : IDisposable
         string? deleteNowPath = null;
         lock (_gate)
         {
+            if (seq < _currentSequence)
+            {
+                return null;
+            }
+
             if (_current is not null && !string.Equals(_current.DemFilePath, demFilePath, StringComparison.OrdinalIgnoreCase))
             {
                 if (_current.ActiveReaders > 0)
@@ -73,6 +87,7 @@ public sealed class DemoSessionCacheService : IDisposable
                 }
             }
             _current = next;
+            _currentSequence = seq;
         }
 
         if (!string.IsNullOrEmpty(deleteNowPath))
@@ -150,7 +165,7 @@ public sealed class DemoSessionCacheService : IDisposable
     /// left behind in %TEMP% by previous crashed or force-killed runs.
     /// Never touches any other OS or user files.
     /// </summary>
-    public static void CleanupOrphanedTempFiles(DateTime currentProcessStartUtc)
+    public static void CleanupOrphanedTempFiles(DateTime currentProcessStartUtc, TimeSpan? minAge = null)
     {
         try
         {
@@ -159,6 +174,10 @@ public sealed class DemoSessionCacheService : IDisposable
             {
                 return;
             }
+
+            var cutoffUtc = minAge is { Ticks: > 0 } age
+                ? currentProcessStartUtc - age
+                : currentProcessStartUtc;
 
             foreach (var filePath in Directory.EnumerateFiles(tempDir, "cs2dp_*"))
             {
@@ -173,7 +192,7 @@ public sealed class DemoSessionCacheService : IDisposable
 
                     var lastWriteUtc = File.GetLastWriteTimeUtc(filePath);
                     var createdUtc = File.GetCreationTimeUtc(filePath);
-                    if (lastWriteUtc < currentProcessStartUtc && createdUtc < currentProcessStartUtc)
+                    if (lastWriteUtc < cutoffUtc && createdUtc < cutoffUtc)
                     {
                         File.Delete(filePath);
                     }

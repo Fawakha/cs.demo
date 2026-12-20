@@ -62,6 +62,11 @@ public sealed class MatchHistoryService
                 ? "Loss"
                 : "Draw";
 
+        var mechanics = analysis.AdvancedAnalytics.MechanicsBreakdown;
+        var effectivePreAim = mechanics.MedianPreAimDegrees > 0
+            ? mechanics.MedianPreAimDegrees
+            : mechanics.AvgPreAimDegrees;
+
         var entry = new MatchHistoryEntry
         {
             Id = Guid.NewGuid().ToString("N")[..12],
@@ -84,7 +89,8 @@ public sealed class MatchHistoryService
             HsPercent = analysis.Summary.HeadshotPercentage,
             KastPercent = analysis.AdvancedAnalytics.GameSenseAnalytics.KastPercent,
             CounterStrafePercent = analysis.PersonalAnalysis.CounterStrafeAccuracyPercent,
-            AvgPreAimDegrees = analysis.AdvancedAnalytics.MechanicsBreakdown.AvgPreAimDegrees,
+            AvgPreAimDegrees = effectivePreAim,
+            MedianPreAimDegrees = mechanics.PreAimSamples > 0 ? effectivePreAim : null,
             AvgTimeToDamageMs = analysis.PersonalAnalysis.DeepMistakeAnalysis.AvgTimeToDamageMs,
             AimScore = analysis.PersonalAnalysis.SkillProfile.AimScore,
             PositioningScore = analysis.PersonalAnalysis.SkillProfile.PositioningScore,

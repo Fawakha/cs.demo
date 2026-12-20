@@ -109,6 +109,7 @@ public sealed class DeepMistakeIncident
     public string Details { get; set; } = string.Empty;
     public float? X { get; set; }
     public float? Y { get; set; }
+    public float? Z { get; set; }
 }
 
 public sealed class PredictableZoneCluster
@@ -356,7 +357,7 @@ public sealed class ReplayPlayerState
     public int Hp { get; set; }
     public bool IsAlive { get; set; }
     public string ActiveWeapon { get; set; } = string.Empty;
-    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4"
+    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4" | "taser"
     public bool IsFlashed { get; set; }
     public bool HasBomb { get; set; }
 }
@@ -373,6 +374,7 @@ public sealed class GrenadeBouncePoint
 {
     public float X { get; set; }
     public float Y { get; set; }
+    public float? Z { get; set; }
 }
 
 public sealed class FireCellInfo
@@ -404,6 +406,7 @@ public sealed class PlayerGrenadeInventory
     public int Flash { get; set; }
     public int He { get; set; }
     public int Molotov { get; set; }
+    public int Decoy { get; set; }
 }
 
 public sealed class LoadoutKeyframe
@@ -422,7 +425,7 @@ public sealed class LoadoutKeyframe
     public string PrimaryWeapon { get; set; } = string.Empty;
     public string SecondaryWeapon { get; set; } = string.Empty;
     public string ActiveWeapon { get; set; } = string.Empty;
-    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4"
+    public string ActiveItemCategory { get; set; } = "knife"; // "primary" | "secondary" | "knife" | "grenade" | "c4" | "taser"
     public PlayerGrenadeInventory Grenades { get; set; } = new();
 }
 
@@ -620,6 +623,7 @@ public sealed class MatchHistoryEntry
     public double KastPercent { get; set; }
     public double CounterStrafePercent { get; set; }
     public double AvgPreAimDegrees { get; set; }
+    public double? MedianPreAimDegrees { get; set; }
     public double AvgTimeToDamageMs { get; set; }
     public int AimScore { get; set; }
     public int PositioningScore { get; set; }

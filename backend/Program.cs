@@ -45,7 +45,11 @@ internal static class Program
 #endif
 
         var processStartUtc = DateTime.UtcNow;
+#if WINDOWS_TRAY
         DemoSessionCacheService.CleanupOrphanedTempFiles(processStartUtc);
+#else
+        DemoSessionCacheService.CleanupOrphanedTempFiles(processStartUtc, TimeSpan.FromMinutes(30));
+#endif
 
         var app = BuildWebApplication(args);
 
@@ -263,6 +267,7 @@ internal static class Program
             string? archiveTempPath = null;
             string? demTempPath = null;
             var keepDemInSessionCache = false;
+            var uploadSequence = sessionCache.BeginUploadSequence();
             try
             {
                 string sha256;
@@ -280,17 +285,21 @@ internal static class Program
                     validateExtension: false);
 
                 // Cache extracted .dem for instant player switching in Scoreboard without re-uploading
-                result.SessionId = sessionCache.StoreSession(demTempPath, originalFileName, sha256);
-                keepDemInSessionCache = true;
+                var storedSessionId = sessionCache.StoreSession(demTempPath, originalFileName, sha256, uploadSequence);
+                result.SessionId = storedSessionId;
+                keepDemInSessionCache = !string.IsNullOrEmpty(storedSessionId);
 
-                // Record lightweight match summary into local progress history
-                try
+                // Record lightweight match summary into local progress history (skip 0-round warmup/knife-only demos)
+                if (result.TotalRounds > 0)
                 {
-                    await historyService.RecordAnalysisAsync(result, sha256, originalFileName, cancellationToken);
-                }
-                catch
-                {
-                    // Do not fail demo analysis if local history storage is temporarily unavailable
+                    try
+                    {
+                        await historyService.RecordAnalysisAsync(result, sha256, originalFileName, cancellationToken);
+                    }
+                    catch
+                    {
+                        // Do not fail demo analysis if local history storage is temporarily unavailable
+                    }
                 }
 
                 return Results.Ok(result);
@@ -588,9 +597,17 @@ internal static class Program
 
         if (archiveKind == DemoArchiveKind.RawDem)
         {
-            await using var uploadStream = demoFile.OpenReadStream();
-            var hash = await CopyWithHashAndLimitAsync(uploadStream, demPath, MaxDecompressedSizeBytes, cancellationToken);
-            return (demPath, null, hash);
+            try
+            {
+                await using var uploadStream = demoFile.OpenReadStream();
+                var hash = await CopyWithHashAndLimitAsync(uploadStream, demPath, MaxDecompressedSizeBytes, cancellationToken);
+                return (demPath, null, hash);
+            }
+            catch
+            {
+                SafeDeleteTempFile(demPath);
+                throw;
+            }
         }
 
         var archiveExt = archiveKind == DemoArchiveKind.Zstd ? ".zst" : ".bz2";
