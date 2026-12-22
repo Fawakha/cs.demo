@@ -50,6 +50,7 @@ export default function App() {
 
   const handleSelectRound = (roundNum) => {
     setSelectedRound(roundNum);
+    setJumpRequest(null);
     setHoveredGrenadeId(null);
     setPinnedGrenadeId(null);
   };
@@ -97,6 +98,7 @@ export default function App() {
       const switched = buildMockAnalysisForPlayer(targetSteamId);
       setAnalysis(switched);
       setJumpedFromMistakes(false);
+      setJumpRequest(null);
       setHoveredGrenadeId(null);
       setPinnedGrenadeId(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -117,6 +119,7 @@ export default function App() {
       });
       setAnalysis(next);
       setJumpedFromMistakes(false);
+      setJumpRequest(null);
       setHoveredGrenadeId(null);
       setPinnedGrenadeId(null);
       const stillHasRound = (next.roundReplays || []).some(
@@ -220,21 +223,30 @@ export default function App() {
             <button
               type="button"
               className={`header-nav-btn ${mainSection === 'demo' ? 'active' : ''}`}
-              onClick={() => setMainSection('demo')}
+              onClick={() => {
+                setMainSection('demo');
+                setJumpRequest(null);
+              }}
             >
               Аналіз демки
             </button>
             <button
               type="button"
               className={`header-nav-btn ${mainSection === 'tactics' ? 'active' : ''}`}
-              onClick={() => setMainSection('tactics')}
+              onClick={() => {
+                setMainSection('tactics');
+                setJumpRequest(null);
+              }}
             >
               Тактична дошка
             </button>
             <button
               type="button"
               className={`header-nav-btn ${mainSection === 'progress' ? 'active' : ''}`}
-              onClick={() => setMainSection('progress')}
+              onClick={() => {
+                setMainSection('progress');
+                setJumpRequest(null);
+              }}
             >
               Мій прогрес
             </button>
@@ -336,6 +348,7 @@ export default function App() {
                 onClick={() => {
                   setActivePage('overview');
                   setJumpedFromMistakes(false);
+                  setJumpRequest(null);
                 }}
               >
                 <span className="page-nav-icon" aria-hidden="true">◎</span>
@@ -350,6 +363,7 @@ export default function App() {
                 onClick={() => {
                   setActivePage('mistakes');
                   setJumpedFromMistakes(false);
+                  setJumpRequest(null);
                 }}
               >
                 <span className="page-nav-icon" aria-hidden="true">⚡</span>
@@ -370,11 +384,12 @@ export default function App() {
                   onOpenPersonalPage={() => {
                     setActivePage('mistakes');
                     setJumpedFromMistakes(false);
+                    setJumpRequest(null);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                 />
 
-                {/* Tightly coupled 2D Radar + Round Utility so grenade hover highlights trajectories right above */}
+                {/* Tightly coupled 2D Radar + Match Utility summary */}
                 <div className="radar-utility-group" ref={radarSectionRef}>
                   <RadarMap
                     mapName={analysis.mapName}
@@ -386,6 +401,8 @@ export default function App() {
                     onSelectRound={handleSelectRound}
                     jumpRequest={jumpRequest}
                     highlightedGrenadeId={activeHighlightedGrenadeId}
+                    onHoverGrenade={setHoveredGrenadeId}
+                    onPinGrenade={setPinnedGrenadeId}
                     onClearHighlightedGrenade={() => {
                       setHoveredGrenadeId(null);
                       setPinnedGrenadeId(null);
@@ -394,6 +411,7 @@ export default function App() {
                     onBackToMistakes={() => {
                       setActivePage('mistakes');
                       setJumpedFromMistakes(false);
+                      setJumpRequest(null);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                   />
