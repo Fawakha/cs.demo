@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 const ECONOMY_FILTERS = [
   { key: 'all', label: 'Усі раунди' },
@@ -10,13 +10,13 @@ const ECONOMY_FILTERS = [
 function getMetricTone(metric, value) {
   if (metric === 'kd') {
     if (value >= 1.2) return 'good';
-    if (value >= 0.95) return 'neutral';
-    return 'danger';
+    if (value < 0.9) return 'danger';
+    return 'neutral';
   }
   if (metric === 'adr') {
-    if (value >= 85) return 'good';
-    if (value >= 70) return 'neutral';
-    return 'danger';
+    if (value >= 80) return 'good';
+    if (value < 68) return 'danger';
+    return 'neutral';
   }
   if (metric === 'hs') {
     if (value >= 50) return 'good';
@@ -66,10 +66,26 @@ export default function MetricCards({ data }) {
     return counts;
   }, [rounds]);
 
+  useEffect(() => {
+    setEconomyFilter('all');
+  }, [data?.filePath, data?.steamId]);
+
+  useEffect(() => {
+    if (economyFilter !== 'all' && (filterCounts[economyFilter] ?? 0) === 0) {
+      setEconomyFilter('all');
+    }
+  }, [economyFilter, filterCounts]);
+
   const computed = useMemo(() => {
     if (economyFilter === 'all' || rounds.length === 0) {
       const rCount = Math.max(totalRounds || rounds.length, 1);
-      const wins = rounds.length > 0 ? rounds.filter((r) => r.won ?? r.result === 'Win').length : teamScore;
+      const roundWins = rounds.filter((r) => r.won ?? r.result === 'Win').length;
+      const wins =
+        rounds.length > 0
+          ? typeof teamScore === 'number' && teamScore >= 0 && teamScore <= rCount
+            ? teamScore
+            : roundWins
+          : teamScore;
       const kills = summary.kills ?? 0;
       const kpr = kills / rCount;
       const winrate = (wins / rCount) * 100;

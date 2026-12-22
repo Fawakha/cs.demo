@@ -2421,6 +2421,210 @@ export function buildMockAnalysisForPlayer(steamId) {
     teamGroup: p.teamGroup === row.teamGroup ? 0 : 1,
   })).sort((a, b) => a.teamGroup - b.teamGroup || b.rating - a.rating);
 
+  const playerIdx = Math.max(
+    1,
+    MOCK_SCOREBOARD.findIndex((p) => p.steamId === row.steamId)
+  );
+  const enemies = MOCK_SCOREBOARD.filter((p) => p.teamGroup !== row.teamGroup);
+  const pickEnemyName = (seed) =>
+    enemies.length > 0 ? enemies[seed % enemies.length].name : 'Opponent';
+
+  const baseRounds = MOCK_DEMO_ANALYSIS.rounds || [];
+  const roundCount = baseRounds.length;
+
+  // Deterministic per-round distribution aligned to row.kills / deaths / assists / headshots / totalDamage
+  const killsPerRound = new Array(roundCount).fill(0);
+  const deathsPerRound = new Array(roundCount).fill(0);
+  const assistsPerRound = new Array(roundCount).fill(0);
+  const hsPerRound = new Array(roundCount).fill(0);
+
+  const roundMeta = baseRounds.map((r, i) => {
+    const won = isOppTeam ? !(r.won ?? r.result === 'Win') : Boolean(r.won ?? r.result === 'Win');
+    const playerSide = isOppTeam
+      ? r.playerSide === 'CT'
+        ? 'T'
+        : 'CT'
+      : r.playerSide;
+    return { base: r, idx: i, won, playerSide };
+  });
+
+  // Prioritize won rounds for kills and lost rounds for deaths
+  const killOrder = [...roundMeta]
+    .sort(
+      (a, b) =>
+        Number(b.won) - Number(a.won) ||
+        ((a.idx * 7 + playerIdx * 3) % 23) - ((b.idx * 7 + playerIdx * 3) % 23)
+    )
+    .map((x) => x.idx);
+
+  let remKills = row.kills;
+  let pass = 0;
+  while (remKills > 0 && roundCount > 0) {
+    for (let k = 0; k < killOrder.length && remKills > 0; k++) {
+      const rIdx = killOrder[k];
+      const cap = pass === 0 ? 1 : pass === 1 ? 2 : 4;
+      if (killsPerRound[rIdx] < cap) {
+        killsPerRound[rIdx]++;
+        remKills--;
+      }
+    }
+    pass++;
+  }
+
+  const deathOrder = [...roundMeta]
+    .sort(
+      (a, b) =>
+        Number(a.won) - Number(b.won) ||
+        ((a.idx * 5 + playerIdx * 11) % 23) - ((b.idx * 5 + playerIdx * 11) % 23)
+    )
+    .map((x) => x.idx);
+
+  for (let d = 0; d < Math.min(row.deaths, roundCount); d++) {
+    deathsPerRound[deathOrder[d]] = 1;
+  }
+
+  for (let a = 0; a < row.assists && roundCount > 0; a++) {
+    assistsPerRound[killOrder[(a * 3 + playerIdx) % roundCount]]++;
+  }
+
+  let remHs = Math.min(headshots, row.kills);
+  for (let i = 0; i < killOrder.length && remHs > 0; i++) {
+    const rIdx = killOrder[i];
+    if (killsPerRound[rIdx] > hsPerRound[rIdx]) {
+      const add = Math.min(killsPerRound[rIdx] - hsPerRound[rIdx], remHs);
+      hsPerRound[rIdx] += add;
+      remHs -= add;
+    }
+  }
+
+  // Distribute totalDamage proportionally to kills + small chip damage
+  const rawWeights = roundMeta.map((m, i) => killsPerRound[i] * 92 + assistsPerRound[i] * 32 + (m.won ? 18 : 12));
+  const weightSum = rawWeights.reduce((s, w) => s + w, 0) || 1;
+  const damagePerRound = rawWeights.map((w) => Math.max(0, Math.round((w / weightSum) * totalDamage)));
+  const dmgDiff = totalDamage - damagePerRound.reduce((s, d) => s + d, 0);
+  if (damagePerRound.length > 0) {
+    const targetIdx = killOrder[0] ?? 0;
+    damagePerRound[targetIdx] = Math.max(0, damagePerRound[targetIdx] + dmgDiff);
+  }
+
+  const primaryForSide = (side, buyType) => {
+    if (buyType === 'Pistol') return side === 'CT' ? 'USP-S' : 'Glock-18';
+    if (buyType === 'Eco') return 'Desert Eagle';
+    if (buyType === 'Force') return side === 'CT' ? 'MP9' : 'Galil AR';
+    if (row.name.toLowerCase().includes('awp')) return 'AWP';
+    return side === 'CT' ? 'M4A1-S' : 'AK-47';
+  };
+
+  let openKillsLeft = openK;
+  let openDeathsLeft = openD;
+  let earlyDeathsLeft = dryEarly + 1;
+
+  const remappedRounds = roundMeta.map(({ base, idx, won, playerSide }) => {
+    const buyType = isOppTeam ? base.enemyBuyType || base.buyType : base.buyType;
+    const enemyBuyType = isOppTeam ? base.buyType : base.enemyBuyType || base.buyType;
+    const teamEquipmentValue = isOppTeam ? base.enemyEquipmentValue : base.teamEquipmentValue;
+    const enemyEquipmentValue = isOppTeam ? base.teamEquipmentValue : base.enemyEquipmentValue;
+    const rKills = killsPerRound[idx];
+    const rDied = deathsPerRound[idx] > 0;
+    const rHs = hsPerRound[idx];
+    const weapon = primaryForSide(playerSide, buyType);
+    const enemyWeapon = primaryForSide(playerSide === 'CT' ? 'T' : 'CT', enemyBuyType);
+
+    const isOpenKill = rKills > 0 && openKillsLeft > 0 && (idx + playerIdx) % 3 === 0;
+    if (isOpenKill) openKillsLeft--;
+    const isOpenDeath = !isOpenKill && rDied && openDeathsLeft > 0 && !won;
+    if (isOpenDeath) openDeathsLeft--;
+    const isEarlyDeath = rDied && earlyDeathsLeft > 0 && (isOpenDeath || !won);
+    if (isEarlyDeath) earlyDeathsLeft--;
+
+    const events = [];
+    let firstKillSec = null;
+    for (let ki = 0; ki < rKills; ki++) {
+      const sec = Math.round((16 + ((idx * 7 + ki * 13 + playerIdx * 4) % 58) + ki * 5.2) * 10) / 10;
+      if (firstKillSec === null || sec < firstKillSec) firstKillSec = sec;
+      events.push({
+        type: 'Kill',
+        seconds: sec,
+        weapon,
+        headshot: ki < rHs,
+        isOpening: isOpenKill && ki === 0,
+        opponent: pickEnemyName(idx + ki + playerIdx),
+      });
+    }
+
+    let deathSeconds = null;
+    if (rDied) {
+      deathSeconds = isEarlyDeath
+        ? Math.round((13.5 + ((idx * 3 + playerIdx * 2) % 10)) * 10) / 10
+        : Math.round(((firstKillSec ?? 28) + 8.5 + ((idx * 5 + playerIdx) % 24)) * 10) / 10;
+      events.push({
+        type: 'Death',
+        seconds: deathSeconds,
+        weapon: enemyWeapon,
+        headshot: (idx + playerIdx) % 2 === 0,
+        isOpening: isOpenDeath,
+        opponent: pickEnemyName(idx + playerIdx + 2),
+      });
+    }
+
+    events.sort((a, b) => a.seconds - b.seconds);
+    const firstEv = events[0] || null;
+
+    return {
+      ...base,
+      playerSide,
+      result: won ? 'Win' : 'Loss',
+      won,
+      buyType,
+      enemyBuyType,
+      teamEquipmentValue,
+      enemyEquipmentValue,
+      kills: rKills,
+      deaths: rDied ? 1 : 0,
+      died: rDied,
+      assists: assistsPerRound[idx],
+      headshots: rHs,
+      damage: damagePerRound[idx],
+      weapons: rKills > 0 ? [weapon] : [],
+      firstActionSeconds: firstEv ? firstEv.seconds : null,
+      firstActionType: firstEv ? firstEv.type : null,
+      firstKillSeconds: firstKillSec,
+      deathSeconds,
+      isEarlyDeath,
+      isOpenKill,
+      isOpenDeath,
+      events,
+    };
+  });
+
+  const remappedRoundReplays = (MOCK_DEMO_ANALYSIS.roundReplays || []).map((rr) => {
+    const flippedSide = isOppTeam
+      ? rr.playerSide === 'CT'
+        ? 'T'
+        : 'CT'
+      : rr.playerSide;
+    const flippedResult = isOppTeam
+      ? rr.result === 'Win'
+        ? 'Loss'
+        : rr.result === 'Loss'
+          ? 'Win'
+          : rr.result
+      : rr.result;
+    return {
+      ...rr,
+      playerSide: flippedSide,
+      result: flippedResult,
+      buyType: isOppTeam ? rr.enemyBuyType || rr.buyType : rr.buyType,
+      enemyBuyType: isOppTeam ? rr.buyType : rr.enemyBuyType || rr.buyType,
+      teamEquipmentValue: isOppTeam ? rr.enemyEquipmentValue : rr.teamEquipmentValue,
+      enemyEquipmentValue: isOppTeam ? rr.teamEquipmentValue : rr.enemyEquipmentValue,
+      grenades: (rr.grenades || []).map((g) => ({
+        ...g,
+        isTargetPlayer: g.throwerSteamId === row.steamId,
+      })),
+    };
+  });
+
   return {
     ...MOCK_DEMO_ANALYSIS,
     steamId: row.steamId,
@@ -2428,6 +2632,8 @@ export function buildMockAnalysisForPlayer(steamId) {
     teamScore,
     opponentScore,
     scoreboard: nextScoreboard,
+    rounds: remappedRounds,
+    roundReplays: remappedRoundReplays,
     summary: {
       ...MOCK_DEMO_ANALYSIS.summary,
       kills: row.kills,

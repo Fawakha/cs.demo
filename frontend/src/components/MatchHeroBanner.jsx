@@ -65,16 +65,16 @@ export default function MatchHeroBanner({ data, isMockMode }) {
   const adr = summary.adr ?? 0;
   const kastPct = advancedAnalytics?.gameSenseAnalytics?.kastPercent;
 
-  const kdTone = kdRatio >= 1.15 ? 'good' : kdRatio < 0.95 ? 'danger' : 'neutral';
-  const adrTone = adr >= 85 ? 'good' : adr < 68 ? 'danger' : 'neutral';
+  const kdTone = kdRatio >= 1.2 ? 'good' : kdRatio < 0.9 ? 'danger' : 'neutral';
+  const adrTone = adr >= 80 ? 'good' : adr < 68 ? 'danger' : 'neutral';
   const kastTone =
     kastPct == null
       ? 'neutral'
       : kastPct >= 72
         ? 'good'
-        : kastPct >= 60
-          ? 'warning'
-          : 'danger';
+        : kastPct < 60
+          ? 'danger'
+          : 'neutral';
 
   return (
     <section

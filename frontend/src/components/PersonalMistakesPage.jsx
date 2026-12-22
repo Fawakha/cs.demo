@@ -15,6 +15,12 @@ function getScoreTone(score) {
   return 'danger';
 }
 
+function getKastTone(kastPct) {
+  if (kastPct >= 72) return 'good';
+  if (kastPct < 60) return 'danger';
+  return 'neutral';
+}
+
 function getPreAimRating(medianDeg, samples, medianYaw = 0, medianPitch = 0) {
   if (!samples || samples === 0) {
     return {
@@ -87,10 +93,19 @@ const ECON_MISTAKE_LABELS = {
 export default function PersonalMistakesPage({
   personalAnalysis,
   advancedAnalytics,
+  subTab: controlledSubTab,
+  onSubTabChange,
+  activeFilter: controlledActiveFilter,
+  onFilterChange,
   onInspectMistake,
 }) {
-  const [subTab, setSubTab] = useState('mistakes');
-  const [activeFilter, setActiveFilter] = useState('all');
+  const [localSubTab, setLocalSubTab] = useState('mistakes');
+  const [localActiveFilter, setLocalActiveFilter] = useState('all');
+
+  const subTab = controlledSubTab ?? localSubTab;
+  const setSubTab = onSubTabChange ?? setLocalSubTab;
+  const activeFilter = controlledActiveFilter ?? localActiveFilter;
+  const setActiveFilter = onFilterChange ?? setLocalActiveFilter;
 
   const personal = personalAnalysis || {};
   const deep = personal.deepMistakeAnalysis || {};
@@ -298,7 +313,11 @@ export default function PersonalMistakesPage({
                 <span className="yvt-stat-label">Клатчі (1vX)</span>
                 {(personal.clutchesAttempted ?? 0) > 0 ? (
                   <>
-                    <strong className="yvt-stat-val display-font tabular text-good">
+                    <strong
+                      className={`yvt-stat-val display-font tabular ${
+                        (personal.clutchesWon ?? 0) > 0 ? 'text-good' : ''
+                      }`}
+                    >
                       {personal.clutchesWon ?? 0} / {personal.clutchesAttempted ?? 0}
                     </strong>
                     <span className="yvt-stat-sub">Виграні ситуації 1 проти всіх</span>
@@ -386,17 +405,18 @@ export default function PersonalMistakesPage({
             ) : (
               <div className="deep-incidents-grid">
                 {filteredIncidents.map((inc, idx) => (
-                  <article
+                  <button
                     key={inc.id || `deep-${idx}`}
-                    className={`deep-incident-card severity-${inc.severity || 'medium'}`}
-                    onClick={() => onInspectMistake?.(inc.roundNumber, inc.timeSeconds)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onInspectMistake?.(inc.roundNumber, inc.timeSeconds);
-                      }
+                    type="button"
+                    className={`mistake-card deep-incident-card severity-${inc.severity || 'medium'}`}
+                    title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
+                    onClick={() => {
+                      const queue = filteredIncidents.map((item) => ({
+                        roundNumber: item.roundNumber,
+                        timeSeconds: item.timeSeconds,
+                        title: item.title,
+                      }));
+                      onInspectMistake?.(inc.roundNumber, inc.timeSeconds, queue, idx);
                     }}
                   >
                     <div className="deep-inc-main">
@@ -414,19 +434,11 @@ export default function PersonalMistakesPage({
                         <p className="deep-inc-details">{inc.details}</p>
                       </div>
 
-                      <button
-                        type="button"
-                        className="btn-teleport display-font tabular"
-                        title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspectMistake?.(inc.roundNumber, inc.timeSeconds);
-                        }}
-                      >
+                      <span className="btn-teleport display-font tabular" aria-hidden="true">
                         ▶ R{inc.roundNumber} · {formatClock(inc.timeSeconds)}
-                      </button>
+                      </span>
                     </div>
-                  </article>
+                  </button>
                 ))}
               </div>
             )}
@@ -708,7 +720,7 @@ export default function PersonalMistakesPage({
                 <div className="kast-head">
                   <div>
                     <span className="yvt-stat-label">KAST% (Індекс стабільності)</span>
-                    <div className={`kast-big-val display-font tabular tone-text-${getScoreTone(kastPct)}`}>
+                    <div className={`kast-big-val display-font tabular tone-text-${getKastTone(kastPct)}`}>
                       {kastPct.toFixed(1)}%
                     </div>
                   </div>
@@ -718,7 +730,7 @@ export default function PersonalMistakesPage({
                 </div>
                 <div className="progress-track">
                   <div
-                    className={`progress-fill skill-fill-${getScoreTone(kastPct)}`}
+                    className={`progress-fill skill-fill-${getKastTone(kastPct)}`}
                     style={{ width: `${Math.max(4, Math.min(100, kastPct))}%` }}
                   />
                 </div>
@@ -889,17 +901,18 @@ export default function PersonalMistakesPage({
             ) : (
               <div className="deep-incidents-grid">
                 {econMistakes.map((m, idx) => (
-                  <article
+                  <button
                     key={m.id || `econ-${idx}`}
-                    className={`deep-incident-card severity-${m.severity || 'medium'}`}
-                    onClick={() => onInspectMistake?.(m.roundNumber, m.timeSeconds)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onInspectMistake?.(m.roundNumber, m.timeSeconds);
-                      }
+                    type="button"
+                    className={`mistake-card deep-incident-card severity-${m.severity || 'medium'}`}
+                    title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
+                    onClick={() => {
+                      const queue = econMistakes.map((item) => ({
+                        roundNumber: item.roundNumber,
+                        timeSeconds: item.timeSeconds,
+                        title: item.title,
+                      }));
+                      onInspectMistake?.(m.roundNumber, m.timeSeconds, queue, idx);
                     }}
                   >
                     <div className="deep-inc-main">
@@ -917,19 +930,11 @@ export default function PersonalMistakesPage({
                         <p className="deep-inc-details">{m.description}</p>
                       </div>
 
-                      <button
-                        type="button"
-                        className="btn-teleport display-font tabular"
-                        title="Перейти прямо на цей момент у 2D-реплеї (-3с)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspectMistake?.(m.roundNumber, m.timeSeconds);
-                        }}
-                      >
+                      <span className="btn-teleport display-font tabular" aria-hidden="true">
                         ▶ R{m.roundNumber} · {formatClock(m.timeSeconds)}
-                      </button>
+                      </span>
                     </div>
-                  </article>
+                  </button>
                 ))}
               </div>
             )}

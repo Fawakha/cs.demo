@@ -57,15 +57,6 @@ export default function AnalysisForm({
   }, [activeSteamId, isMockMode]);
 
   useEffect(() => {
-    if (isMockMode) return;
-    if (rememberSteamId && steamId.trim()) {
-      localStorage.setItem(STEAM_ID_STORAGE_KEY, steamId.trim());
-    } else if (!rememberSteamId) {
-      localStorage.removeItem(STEAM_ID_STORAGE_KEY);
-    }
-  }, [steamId, rememberSteamId, isMockMode]);
-
-  useEffect(() => {
     return () => {
       playersAbortRef.current?.abort();
     };
@@ -195,6 +186,28 @@ export default function AnalysisForm({
     setValidationError('');
   };
 
+  const handleSteamIdChange = (e) => {
+    const next = e.target.value.replace(/\s+/g, '');
+    setSteamId(next);
+    if (rememberSteamId) {
+      if (next.trim()) {
+        localStorage.setItem(STEAM_ID_STORAGE_KEY, next.trim());
+      } else {
+        localStorage.removeItem(STEAM_ID_STORAGE_KEY);
+      }
+    }
+  };
+
+  const handleToggleRemember = (e) => {
+    const checked = e.target.checked;
+    setRememberSteamId(checked);
+    if (checked && steamId.trim()) {
+      localStorage.setItem(STEAM_ID_STORAGE_KEY, steamId.trim());
+    } else if (!checked) {
+      localStorage.removeItem(STEAM_ID_STORAGE_KEY);
+    }
+  };
+
   const handleSelectPlayer = (player) => {
     setSteamId(player.steamId);
     setValidationError('');
@@ -236,6 +249,12 @@ export default function AnalysisForm({
 
   const displayedPlayers = detectedPlayers;
   const displayedMap = detectedPlayers.length > 0 ? detectedMapName : '';
+  const cleanSteamId = steamId.trim();
+  const isSteamIdMissingFromDemo =
+    !isScanningPlayers &&
+    displayedPlayers.length > 0 &&
+    Boolean(cleanSteamId) &&
+    !displayedPlayers.some((p) => String(p.steamId) === cleanSteamId);
 
   return (
     <section className="panel form-panel">
@@ -351,7 +370,7 @@ export default function AnalysisForm({
               className="input mono"
               placeholder="76561198084219504"
               value={steamId}
-              onChange={(e) => setSteamId(e.target.value.replace(/\s+/g, ''))}
+              onChange={handleSteamIdChange}
               disabled={isLoading}
               inputMode="numeric"
             />
@@ -359,7 +378,7 @@ export default function AnalysisForm({
               <input
                 type="checkbox"
                 checked={rememberSteamId}
-                onChange={(e) => setRememberSteamId(e.target.checked)}
+                onChange={handleToggleRemember}
                 disabled={isLoading}
               />
               <span>Запам’ятати мій SteamID64</span>
@@ -398,7 +417,7 @@ export default function AnalysisForm({
 
                 <div className="players-chips" role="listbox" aria-label="Гравці матчу">
                   {displayedPlayers.map((player) => {
-                    const isSelected = steamId.trim() === player.steamId;
+                    const isSelected = cleanSteamId === String(player.steamId);
                     const sideKey = (player.team || 'unknown').toLowerCase();
                     return (
                       <button
@@ -427,6 +446,12 @@ export default function AnalysisForm({
                     );
                   })}
                 </div>
+
+                {isSteamIdMissingFromDemo && (
+                  <div className="players-mismatch-warning" role="status" aria-live="polite">
+                    Вказаний <code className="mono">{cleanSteamId}</code> відсутній у цій демці — оберіть потрібного гравця зі списку вище перед запуском аналізу.
+                  </div>
+                )}
               </>
             )}
 

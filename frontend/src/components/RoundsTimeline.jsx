@@ -13,7 +13,7 @@ function getMarkerOffset(seconds) {
   return `${(clamped / MAX_ROUND_SECONDS) * 100}%`;
 }
 
-export default function RoundsTimeline({ rounds = [] }) {
+export default function RoundsTimeline({ rounds = [], onInspectMoment = null }) {
   const [filter, setFilter] = useState('all');
   const [expandedRound, setExpandedRound] = useState(null);
 
@@ -121,10 +121,10 @@ export default function RoundsTimeline({ rounds = [] }) {
                 <th className="timeline-col-head">
                   <div className="timeline-head-label">Таймлайн раунду</div>
                   <div className="timeline-ticks timeline-ticks-head mono">
-                    <span>0с</span>
-                    <span>25с</span>
-                    <span>60с</span>
-                    <span>115с</span>
+                    <span className="tl-tick-start">0с</span>
+                    <span className="tl-tick-mark" style={{ left: '21.74%' }}>25с</span>
+                    <span className="tl-tick-mark" style={{ left: '52.17%' }}>60с</span>
+                    <span className="tl-tick-end">115с</span>
                   </div>
                 </th>
               </tr>
@@ -274,34 +274,79 @@ export default function RoundsTimeline({ rounds = [] }) {
                       <tr className="round-detail-row">
                         <td colSpan={6}>
                           <div className="round-detail-box">
-                            <div className="round-detail-summary mono">
-                              <span>Шкода: {round.damage} HP</span>
-                              <span>Асисти: {round.assists}</span>
-                              <span>Переможець раунду: {round.winnerSide}</span>
-                              <span>Статус: {round.died ? 'Загинув' : 'Вижив'}</span>
+                            <div className="round-detail-top">
+                              <div className="round-detail-summary mono">
+                                <span>Шкода: {round.damage} HP</span>
+                                <span>Асисти: {round.assists}</span>
+                                <span>Переможець раунду: {round.winnerSide}</span>
+                                <span>Статус: {round.died ? 'Загинув' : 'Вижив'}</span>
+                              </div>
+                              {onInspectMoment && (
+                                <button
+                                  type="button"
+                                  className="btn-round-2d mono"
+                                  onClick={() =>
+                                    onInspectMoment(
+                                      round.roundNumber,
+                                      round.firstActionSeconds ?? 0
+                                    )
+                                  }
+                                  title={`Відкрити раунд R${round.roundNumber} у 2D-реплеї (-3с)`}
+                                >
+                                  ▶ R{round.roundNumber} у 2D
+                                </button>
+                              )}
                             </div>
 
                             {round.events && round.events.length > 0 ? (
                               <div className="event-feed">
-                                {round.events.map((ev, idx) => (
-                                  <div
-                                    key={idx}
-                                    className={`event-chip ${
-                                      ev.type === 'Death' ? 'event-death' : 'event-kill'
-                                    }`}
-                                  >
-                                    <span className="mono event-time">{formatSec(ev.seconds)}</span>
-                                    <span className="event-label">
-                                      {ev.type === 'Kill' ? 'Кіл' : 'Смерть'}
-                                      {ev.isOpening ? ' (Opening)' : ''}
-                                    </span>
-                                    <span className="event-weapon">{ev.weapon}</span>
-                                    {ev.headshot && <span className="hs-tag">HS</span>}
-                                    {ev.opponent && (
-                                      <span className="event-opp">vs {ev.opponent}</span>
-                                    )}
-                                  </div>
-                                ))}
+                                {round.events.map((ev, idx) =>
+                                  onInspectMoment ? (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      className={`event-chip event-chip-btn ${
+                                        ev.type === 'Death' ? 'event-death' : 'event-kill'
+                                      }`}
+                                      onClick={() =>
+                                        onInspectMoment(round.roundNumber, ev.seconds ?? 0)
+                                      }
+                                      title="Перейти в 2D-реплей за 3с до цієї події"
+                                    >
+                                      <span className="mono event-time">{formatSec(ev.seconds)}</span>
+                                      <span className="event-label">
+                                        {ev.type === 'Kill' ? 'Кіл' : 'Смерть'}
+                                        {ev.isOpening ? ' (Opening)' : ''}
+                                      </span>
+                                      <span className="event-weapon">{ev.weapon}</span>
+                                      {ev.headshot && <span className="hs-tag">HS</span>}
+                                      {ev.opponent && (
+                                        <span className="event-opp">vs {ev.opponent}</span>
+                                      )}
+                                      <span className="event-jump-arrow mono" aria-hidden="true">
+                                        ▶
+                                      </span>
+                                    </button>
+                                  ) : (
+                                    <div
+                                      key={idx}
+                                      className={`event-chip ${
+                                        ev.type === 'Death' ? 'event-death' : 'event-kill'
+                                      }`}
+                                    >
+                                      <span className="mono event-time">{formatSec(ev.seconds)}</span>
+                                      <span className="event-label">
+                                        {ev.type === 'Kill' ? 'Кіл' : 'Смерть'}
+                                        {ev.isOpening ? ' (Opening)' : ''}
+                                      </span>
+                                      <span className="event-weapon">{ev.weapon}</span>
+                                      {ev.headshot && <span className="hs-tag">HS</span>}
+                                      {ev.opponent && (
+                                        <span className="event-opp">vs {ev.opponent}</span>
+                                      )}
+                                    </div>
+                                  )
+                                )}
                               </div>
                             ) : (
                               <div className="muted">

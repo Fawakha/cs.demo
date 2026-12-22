@@ -892,6 +892,42 @@ export const MAP_TACTICS_DATA = {
         warning:
           'Відкрита лінія на B Stairs: вихід зі сходів без флешки чи диму на Electric відкриває чистий пік опорнику B.',
       },
+      {
+        id: 'vertigo-lower-awp-aramp',
+        name: 'Lower A Ramp (Top Ramp)',
+        floor: 'lower',
+        x: 565,
+        y: 585,
+        zoneX: 585,
+        zoneY: 715,
+        radius: 115,
+        warning:
+          'Відкрита лінія на Lower A Ramp: агресивний пік CT зверху рампи контролює підхід із T Spawn без флешки чи раннього смоку.',
+      },
+      {
+        id: 'vertigo-lower-awp-bstairs',
+        name: 'Lower B Stairs (Top Stairs)',
+        floor: 'lower',
+        x: 205,
+        y: 392,
+        zoneX: 215,
+        zoneY: 488,
+        radius: 105,
+        warning:
+          'Відкритий приціл по Lower B Stairs: підйом сходами без флешки або диму підставляє під AWP/опорника з верху B Stairs.',
+      },
+      {
+        id: 'vertigo-lower-awp-midbottom',
+        name: 'Mid Bottom / Lower Connector',
+        floor: 'lower',
+        x: 422,
+        y: 432,
+        zoneX: 402,
+        zoneY: 585,
+        radius: 105,
+        warning:
+          'Відкрита лінія через Mid Bottom / Lower Connector: швидкий піджим CT знизу мідла ловить перетяжку з T Spawn без флешки чи контролю.',
+      },
     ],
     ratSpots: [
       {
@@ -939,6 +975,46 @@ export const MAP_TACTICS_DATA = {
         warning:
           'Ризик карману: ближній кут Quad біля B Stairs не зачищений — небезпека отримати спрей упритул.',
       },
+      {
+        id: 'vertigo-lower-rat-tapproach',
+        name: 'Lower A Ramp / Yellow Corner',
+        floor: 'lower',
+        x: 535,
+        y: 635,
+        radius: 68,
+        warning:
+          'Ризик карману на Lower A: ближній кут біля підйому на A Ramp часто піджимають CT із SMG/шотганом — перевірте флешкою або моліком.',
+      },
+      {
+        id: 'vertigo-lower-rat-bstairs-cubby',
+        name: 'Lower B Stairs / Lobby Cubby',
+        floor: 'lower',
+        x: 305,
+        y: 470,
+        radius: 68,
+        warning:
+          'Ризик карману біля Lower B Stairs: кут у лобі перед сходами на B не зачищений utility — опорник може зустріти впритул.',
+      },
+      {
+        id: 'vertigo-lower-rat-elevator',
+        name: 'Elevator Shaft / Lower Hall',
+        floor: 'lower',
+        x: 545,
+        y: 505,
+        radius: 70,
+        warning:
+          'Ризик карману в Elevator Hall / Mid Bottom: за ящиком біля шахти ліфта може ховатися агресивний гравець для удару в спину.',
+      },
+      {
+        id: 'vertigo-lower-rat-connector',
+        name: 'Lower Connector / Ladder Corner',
+        floor: 'lower',
+        x: 375,
+        y: 530,
+        radius: 65,
+        warning:
+          'Ризик карману в Lower Connector: вузький перехід між Lower B та Mid Bottom небезпечний без флешки чи HE.',
+      },
     ],
     smokeNuances: [
       {
@@ -976,6 +1052,36 @@ export const MAP_TACTICS_DATA = {
         triggerRadius: 65,
         warning:
           'Нюанс смоку CT B: підхід із CT перекритий, але перевірте ближній кут Quad та White Box перед виходом зі сходів.',
+      },
+      {
+        id: 'vertigo-lower-smoke-aramp',
+        name: 'Lower A Ramp Smoke',
+        floor: 'lower',
+        x: 575,
+        y: 640,
+        triggerRadius: 68,
+        warning:
+          'Нюанс смоку на Lower A Ramp: дим перекриває прямий пік із верху рампи, але CT можуть піджатися впритул під край диму або кинути HE по таймінгу.',
+      },
+      {
+        id: 'vertigo-lower-smoke-bstairs',
+        name: 'Lower B Stairs Smoke',
+        floor: 'lower',
+        x: 210,
+        y: 445,
+        triggerRadius: 65,
+        warning:
+          'Нюанс смоку на Lower B Stairs: сходи закриті від далекого прицілу, але остерігайтеся піджиму впритул за ящиком на сходах або поп-флешу зверху.',
+      },
+      {
+        id: 'vertigo-lower-smoke-midbottom',
+        name: 'Mid Bottom / Lower Connector Smoke',
+        floor: 'lower',
+        x: 425,
+        y: 515,
+        triggerRadius: 65,
+        warning:
+          'Нюанс смоку в Mid Bottom / Connector: центр нижнього поверху відрізано, але ворог може тихо проскочити через Elevator Shaft або бічний прохід у спину.',
       },
     ],
   },

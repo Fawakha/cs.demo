@@ -12,6 +12,7 @@ export default function MatchScoreboard({
   teamScore = 0,
   opponentScore = 0,
   switchingSteamId = null,
+  switchError = '',
   onSwitchPlayer,
   canSwitch = true,
 }) {
@@ -57,7 +58,7 @@ export default function MatchScoreboard({
               const isActive = p.steamId === activeSteamId;
               const isSwitchingThis = switchingSteamId === p.steamId;
               const ratingTone = getRatingTone(p.rating ?? 1.0);
-              const clickable = canSwitch && !switchingSteamId && !isActive;
+              const clickable = canSwitch && switchingSteamId !== p.steamId && !isActive;
 
               return (
                 <tr
@@ -128,7 +129,7 @@ export default function MatchScoreboard({
         <div>
           <div className="radar-title-row">
             <h3 className="panel-title">Scoreboard матчу (5 vs 5)</h3>
-            <span className="pill pill-muted mono">10 ГРАВЦІВ · КЛІК ДЛЯ ПЕРЕМИКАННЯ</span>
+            <span className="pill pill-muted mono">{scoreboard.length} ГРАВЦІВ · КЛІК ДЛЯ ПЕРЕМИКАННЯ</span>
           </div>
           <p className="panel-subtitle">
             Клікніть по будь-якому гравцю, щоб миттєво перемкнути Hero Banner, 2D-радар, павутинку скілу та список помилок без повторного завантаження демки.
@@ -141,6 +142,12 @@ export default function MatchScoreboard({
           </div>
         )}
       </div>
+
+      {switchError && (
+        <div className="alert alert-error sb-switch-error" role="alert">
+          <strong>Помилка перемикання POV:</strong> {switchError}
+        </div>
+      )}
 
       <div className="scoreboard-grid">
         {renderTeamTable(teamA, 'Команда гравця', teamScore, teamASide, true)}

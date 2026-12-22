@@ -58,13 +58,23 @@ function postFormWithProgress({ url, formData, totalBytes, onProgress, signal })
     xhr.onload = () => {
       cleanup();
       let payload = null;
+      let parseFailed = false;
       try {
         payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
       } catch {
+        parseFailed = true;
         payload = null;
       }
 
       if (xhr.status >= 200 && xhr.status < 300) {
+        if (parseFailed || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          reject(
+            new Error(
+              'Сервер повернув некоректну або порожню JSON-відповідь. Перевірте стан локального бекенду.'
+            )
+          );
+          return;
+        }
         resolve(payload);
         return;
       }
@@ -131,9 +141,11 @@ export async function switchDemoPlayer({ sessionId, steamId, signal }) {
   });
 
   let payload = null;
+  let parseFailed = false;
   try {
     payload = await res.json();
   } catch {
+    parseFailed = true;
     payload = null;
   }
 
@@ -146,6 +158,12 @@ export async function switchDemoPlayer({ sessionId, steamId, signal }) {
     );
   }
 
+  if (parseFailed || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error(
+      'Сервер повернув некоректну або порожню відповідь при перемиканні гравця.'
+    );
+  }
+
   return payload;
 }
 
@@ -154,8 +172,16 @@ export async function fetchMatchHistory({ signal } = {}) {
   if (!res.ok) {
     throw new Error(`Не вдалося завантажити історію матчів (${res.status}).`);
   }
-  const data = await res.json();
-  return Array.isArray(data) ? data : [];
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error('Сервер повернув пошкоджений JSON історії матчів.');
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data)) {
+    throw new Error('Сервер повернув некоректний формат історії матчів.');
+  }
+  return data;
 }
 
 export async function deleteMatchHistoryItem(id) {

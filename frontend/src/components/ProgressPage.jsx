@@ -12,6 +12,18 @@ const TREND_METRICS = [
   { key: 'avgTimeToDamageMs', label: 'Time to Damage', unit: ' мс', lowerIsBetter: true, decimals: 0, good: 340, warn: 430 },
 ];
 
+const MAP_SHORT_TAGS = {
+  de_mirage: 'Mir',
+  de_dust2: 'D2',
+  de_inferno: 'Inf',
+  de_ancient: 'Anc',
+  de_anubis: 'Anu',
+  de_nuke: 'Nuk',
+  de_vertigo: 'Ver',
+  de_overpass: 'Ovp',
+  de_train: 'Trn',
+};
+
 function normalizeMapKey(mapName) {
   if (!mapName) return '';
   return mapName.trim().toLowerCase().replace(/^maps[\\/]/, '').replace(/\.bsp$/, '');
@@ -22,11 +34,68 @@ function formatMapLabel(mapName) {
   return MAP_RADAR_CONFIG[key]?.label || mapName || 'Unknown';
 }
 
+function formatMapShortTag(mapName) {
+  const key = normalizeMapKey(mapName);
+  if (MAP_SHORT_TAGS[key]) return MAP_SHORT_TAGS[key];
+  const label = formatMapLabel(mapName);
+  const cleaned = label.replace(/^(de|cs)_/i, '').replace(/[^a-zA-Z0-9]/g, '');
+  return cleaned ? cleaned.slice(0, 3) : 'Map';
+}
+
+function getEntryPlayerKey(entry) {
+  const steamId = String(entry?.steamId || '').trim();
+  const playerName = String(entry?.playerName || '').trim();
+  return steamId ? `sid:${steamId}` : `name:${playerName || 'Unknown'}`;
+}
+
 function formatDateShort(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' });
+}
+
+function buildChartXLabels(series) {
+  const dateCounts = new Map();
+  const dateMaps = new Map();
+  const dateMapCounts = new Map();
+
+  const meta = series.map((entry) => {
+    const dateStr = formatDateShort(entry.analyzedAtUtc);
+    const mapKey = normalizeMapKey(entry.mapName) || 'unknown';
+    const mapTag = formatMapShortTag(entry.mapName);
+    const dmKey = `${dateStr}|${mapKey}`;
+
+    dateCounts.set(dateStr, (dateCounts.get(dateStr) || 0) + 1);
+    if (!dateMaps.has(dateStr)) {
+      dateMaps.set(dateStr, new Set());
+    }
+    dateMaps.get(dateStr).add(mapKey);
+    dateMapCounts.set(dmKey, (dateMapCounts.get(dmKey) || 0) + 1);
+
+    return { dateStr, mapTag, dmKey };
+  });
+
+  const seenDate = new Map();
+  const seenDateMap = new Map();
+
+  return meta.map(({ dateStr, mapTag, dmKey }) => {
+    if ((dateCounts.get(dateStr) || 0) <= 1) {
+      return dateStr;
+    }
+    const distinctMapCount = dateMaps.get(dateStr)?.size || 0;
+    if (distinctMapCount <= 1) {
+      const n = (seenDate.get(dateStr) || 0) + 1;
+      seenDate.set(dateStr, n);
+      return `${dateStr} #${n}`;
+    }
+    if ((dateMapCounts.get(dmKey) || 0) <= 1) {
+      return `${dateStr} ${mapTag}`;
+    }
+    const n = (seenDateMap.get(dmKey) || 0) + 1;
+    seenDateMap.set(dmKey, n);
+    return `${dateStr} ${mapTag}#${n}`;
+  });
 }
 
 function formatDateFull(iso) {
@@ -61,6 +130,8 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
   const [deletingId, setDeletingId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [selectedMetricKey, setSelectedMetricKey] = useState('adr');
+  const [selectedPlayer, setSelectedPlayer] = useState('all');
+  const [selectedMapKey, setSelectedMapKey] = useState(null);
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
   useEffect(() => {
@@ -101,43 +172,64 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
     };
   }, [refreshKey, isMockMode]);
 
-  const entries = useDemoHistory ? mockEntries : realEntries;
+  const rawEntries = useDemoHistory ? mockEntries : realEntries;
 
-  // Chronological oldest -> newest for trend line chart (last 20 matches)
-  const chartSeries = useMemo(() => {
-    return [...entries].slice(0, 20).reverse();
-  }, [entries]);
-
-  const metricMeta = TREND_METRICS.find((m) => m.key === selectedMetricKey) || TREND_METRICS[0];
-
-  // Overall Summary KPIs
-  const summaryStats = useMemo(() => {
-    const count = entries.length;
-    if (count === 0) {
-      return { count: 0, wins: 0, losses: 0, winrate: 0, avgAdr: 0, avgKast: 0, avgKd: 0, avgCs: 0 };
+  // Unique players in the active mode (deduplicated by SteamID with playerName fallback)
+  const uniquePlayers = useMemo(() => {
+    const byKey = new Map();
+    for (const e of rawEntries) {
+      const key = getEntryPlayerKey(e);
+      const steamId = String(e?.steamId || '').trim();
+      const playerName = String(e?.playerName || '').trim();
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key,
+          steamId,
+          playerName,
+          count: 0,
+        });
+      } else if (!byKey.get(key).playerName && playerName) {
+        byKey.get(key).playerName = playerName;
+      }
+      byKey.get(key).count += 1;
     }
-    const wins = entries.filter((e) => e.result === 'Win').length;
-    const losses = entries.filter((e) => e.result === 'Loss').length;
-    const avgAdr = entries.reduce((s, e) => s + (e.adr || 0), 0) / count;
-    const avgKast = entries.reduce((s, e) => s + (e.kastPercent || 0), 0) / count;
-    const avgKd = entries.reduce((s, e) => s + (e.kdRatio || 0), 0) / count;
-    const avgCs = entries.reduce((s, e) => s + (e.counterStrafePercent || 0), 0) / count;
-    return {
-      count,
-      wins,
-      losses,
-      winrate: (wins / count) * 100,
-      avgAdr,
-      avgKast,
-      avgKd,
-      avgCs,
-    };
-  }, [entries]);
 
-  // Per-map statistics
-  const mapStats = useMemo(() => {
+    const list = Array.from(byKey.values()).map((p) => ({
+      ...p,
+      playerName: p.playerName || p.steamId || 'Unknown',
+    }));
+    const nameCounts = new Map();
+    for (const p of list) {
+      nameCounts.set(p.playerName, (nameCounts.get(p.playerName) || 0) + 1);
+    }
+
+    return list
+      .map((p) => {
+        const needsSuffix = (nameCounts.get(p.playerName) || 0) > 1 && p.steamId;
+        const suffix = needsSuffix ? ` (${p.steamId.slice(-4)})` : '';
+        return {
+          ...p,
+          label: `${p.playerName}${suffix} (${p.count})`,
+        };
+      })
+      .sort((a, b) => b.count - a.count || a.playerName.localeCompare(b.playerName));
+  }, [rawEntries]);
+
+  const effectivePlayer = useMemo(() => {
+    if (selectedPlayer === 'all') return 'all';
+    return uniquePlayers.some((p) => p.key === selectedPlayer) ? selectedPlayer : 'all';
+  }, [selectedPlayer, uniquePlayers]);
+
+  // Step 1: filter by selected player
+  const playerFilteredEntries = useMemo(() => {
+    if (effectivePlayer === 'all') return rawEntries;
+    return rawEntries.filter((e) => getEntryPlayerKey(e) === effectivePlayer);
+  }, [rawEntries, effectivePlayer]);
+
+  // Step 2: per-map breakdown derived from playerFilteredEntries so all maps stay clickable
+  const mapBreakdown = useMemo(() => {
     const byMap = new Map();
-    for (const e of entries) {
+    for (const e of playerFilteredEntries) {
       const key = normalizeMapKey(e.mapName) || 'unknown';
       if (!byMap.has(key)) {
         byMap.set(key, {
@@ -146,6 +238,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           matches: 0,
           wins: 0,
           losses: 0,
+          draws: 0,
           kdSum: 0,
           adrSum: 0,
           kastSum: 0,
@@ -155,6 +248,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
       m.matches++;
       if (e.result === 'Win') m.wins++;
       else if (e.result === 'Loss') m.losses++;
+      else m.draws++;
       m.kdSum += e.kdRatio || 0;
       m.adrSum += e.adr || 0;
       m.kastSum += e.kastPercent || 0;
@@ -169,7 +263,109 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
         avgKast: m.matches > 0 ? m.kastSum / m.matches : 0,
       }))
       .sort((a, b) => b.matches - a.matches || b.winrate - a.winrate);
-  }, [entries]);
+  }, [playerFilteredEntries]);
+
+  const effectiveMapKey = useMemo(() => {
+    if (!selectedMapKey) return null;
+    return mapBreakdown.some((m) => m.mapKey === selectedMapKey) ? selectedMapKey : null;
+  }, [selectedMapKey, mapBreakdown]);
+
+  const selectedMapMeta = useMemo(() => {
+    if (!effectiveMapKey) return null;
+    return mapBreakdown.find((m) => m.mapKey === effectiveMapKey) || null;
+  }, [effectiveMapKey, mapBreakdown]);
+
+  // Reset filters cleanly when switching Demo vs Real mode
+  useEffect(() => {
+    setSelectedMapKey(null);
+    setSelectedPlayer('all');
+    setHoveredIdx(null);
+  }, [useDemoHistory]);
+
+  // Reset player filter if selected player disappears (e.g. after deletion or refresh)
+  useEffect(() => {
+    if (selectedPlayer !== 'all' && !uniquePlayers.some((p) => p.key === selectedPlayer)) {
+      setSelectedPlayer('all');
+    }
+  }, [selectedPlayer, uniquePlayers]);
+
+  // Reset map filter if the active player/list has 0 entries on that map
+  useEffect(() => {
+    if (selectedMapKey && !mapBreakdown.some((m) => m.mapKey === selectedMapKey)) {
+      setSelectedMapKey(null);
+    }
+  }, [selectedMapKey, mapBreakdown]);
+
+  // Clear chart hover state when filters or metric change
+  useEffect(() => {
+    setHoveredIdx(null);
+  }, [effectiveMapKey, effectivePlayer, selectedMetricKey]);
+
+  // Step 3: apply selectedMapKey to feed KPIs, trend chart, and history table
+  const visibleEntries = useMemo(() => {
+    if (!effectiveMapKey) return playerFilteredEntries;
+    return playerFilteredEntries.filter(
+      (e) => (normalizeMapKey(e.mapName) || 'unknown') === effectiveMapKey
+    );
+  }, [playerFilteredEntries, effectiveMapKey]);
+
+  // Chronological oldest -> newest for trend line chart (last 20 matches)
+  const chartSeries = useMemo(() => {
+    return [...visibleEntries].slice(0, 20).reverse();
+  }, [visibleEntries]);
+
+  const metricMeta = TREND_METRICS.find((m) => m.key === selectedMetricKey) || TREND_METRICS[0];
+
+  // Overall Summary KPIs
+  const summaryStats = useMemo(() => {
+    const count = visibleEntries.length;
+    if (count === 0) {
+      return {
+        count: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        winrate: 0,
+        avgAdr: 0,
+        avgKast: 0,
+        avgKd: 0,
+        avgCs: 0,
+      };
+    }
+    const wins = visibleEntries.filter((e) => e.result === 'Win').length;
+    const losses = visibleEntries.filter((e) => e.result === 'Loss').length;
+    const draws = visibleEntries.filter((e) => e.result !== 'Win' && e.result !== 'Loss').length;
+    const avgAdr = visibleEntries.reduce((s, e) => s + (e.adr || 0), 0) / count;
+    const avgKast = visibleEntries.reduce((s, e) => s + (e.kastPercent || 0), 0) / count;
+    const avgKd = visibleEntries.reduce((s, e) => s + (e.kdRatio || 0), 0) / count;
+    const avgCs = visibleEntries.reduce((s, e) => s + (e.counterStrafePercent || 0), 0) / count;
+    return {
+      count,
+      wins,
+      losses,
+      draws,
+      winrate: (wins / count) * 100,
+      avgAdr,
+      avgKast,
+      avgKd,
+      avgCs,
+    };
+  }, [visibleEntries]);
+
+  const handleShowDemoHistory = () => {
+    setMockEntries((prev) => (prev.length === 0 ? [...MOCK_MATCH_HISTORY] : prev));
+    setUseDemoHistory(true);
+    setSelectedMapKey(null);
+    setSelectedPlayer('all');
+    setHoveredIdx(null);
+  };
+
+  const handleShowRealHistory = () => {
+    setUseDemoHistory(false);
+    setSelectedMapKey(null);
+    setSelectedPlayer('all');
+    setHoveredIdx(null);
+  };
 
   const handleDelete = async (id) => {
     if (confirmDeleteId !== id) {
@@ -177,6 +373,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
       return;
     }
     setConfirmDeleteId(null);
+    setHoveredIdx(null);
     if (useDemoHistory) {
       setMockEntries((prev) => prev.filter((e) => e.id !== id));
       return;
@@ -196,7 +393,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
   const W = 900;
   const H = 205;
   const PAD_L = 46;
-  const PAD_R = 22;
+  const PAD_R = 34;
   const PAD_T = 18;
   const PAD_B = 30;
   const innerW = W - PAD_L - PAD_R;
@@ -212,6 +409,9 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
     const maxVal = Math.ceil((rawMax + span * 0.18) / 5) * 5;
     const range = Math.max(maxVal - minVal, 1);
 
+    const xLabels = buildChartXLabels(chartSeries);
+    const hasDisambiguatedLabels = xLabels.some((lbl) => lbl.length > 6);
+
     const points = chartSeries.map((entry, idx) => {
       const v = Number(entry[metricMeta.key]) || 0;
       const x =
@@ -219,7 +419,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           ? PAD_L + innerW / 2
           : PAD_L + (idx / (chartSeries.length - 1)) * innerW;
       const y = PAD_T + innerH - ((v - minVal) / range) * innerH;
-      return { x, y, value: v, entry, idx };
+      return { x, y, value: v, entry, idx, xLabel: xLabels[idx] };
     });
 
     const avg = vals.reduce((s, v) => s + v, 0) / vals.length;
@@ -248,22 +448,27 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
       y: PAD_T + innerH - innerH * t,
     }));
 
-    return { points, linePath, areaPath, avg, avgY, delta, yTicks };
+    return { points, linePath, areaPath, avg, avgY, delta, yTicks, hasDisambiguatedLabels };
   }, [chartSeries, metricMeta, innerW, innerH]);
 
-  const hoveredPoint = hoveredIdx !== null && chartData ? chartData.points[hoveredIdx] : null;
+  const hoveredPoint =
+    hoveredIdx !== null && chartData ? chartData.points[hoveredIdx] ?? null : null;
   const trendImproved =
     chartData?.delta != null
       ? metricMeta.lowerIsBetter
         ? chartData.delta <= 0
         : chartData.delta >= 0
       : null;
+  const showKpiStrip = (!isLoading || useDemoHistory) && visibleEntries.length > 0;
 
   return (
     <div className="progress-page-stack">
       {/* Header & Mode Switch */}
       <section className="panel">
-        <div className="panel-header compact progress-panel-header">
+        <div
+          className="panel-header compact progress-panel-header"
+          style={!error && !showKpiStrip ? { marginBottom: 0 } : undefined}
+        >
           <div className="progress-header-text">
             <div className="radar-title-row">
               <h2 className="panel-title">Мій прогрес та історія матчів</h2>
@@ -275,11 +480,29 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           </div>
 
           <div className="progress-mode-actions">
+            {uniquePlayers.length > 1 && (
+              <select
+                className="progress-player-select mono"
+                value={effectivePlayer}
+                onChange={(e) => {
+                  setSelectedPlayer(e.target.value);
+                  setHoveredIdx(null);
+                }}
+                aria-label="Фільтр за гравцем"
+              >
+                <option value="all">Усі гравці</option>
+                {uniquePlayers.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {useDemoHistory ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setUseDemoHistory(false)}
+                onClick={handleShowRealHistory}
               >
                 Показати мою історію ({realEntries.length})
               </button>
@@ -287,7 +510,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => setUseDemoHistory(true)}
+                onClick={handleShowDemoHistory}
               >
                 Переглянути демо-прогрес
               </button>
@@ -301,49 +524,74 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           </div>
         )}
 
-        {/* Top KPI Strip */}
-        <div className="progress-kpi-grid">
-          <div className="yvt-stat-box">
-            <span className="yvt-stat-label">Проаналізовано</span>
-            <strong className="yvt-stat-val display-font tabular">{summaryStats.count}</strong>
-            <span className="yvt-stat-sub mono">
-              {summaryStats.wins}W · {summaryStats.losses}L
-            </span>
+        {/* Top KPI Strip (hidden when entries list is empty or loading) */}
+        {showKpiStrip && (
+          <div className="progress-kpi-grid">
+            <div className="yvt-stat-box">
+              <span className="yvt-stat-label">Проаналізовано</span>
+              <strong className="yvt-stat-val display-font tabular">{summaryStats.count}</strong>
+              <span className="yvt-stat-sub mono">
+                {summaryStats.wins}W · {summaryStats.losses}L
+                {summaryStats.draws > 0 ? ` · ${summaryStats.draws}D` : ''}
+              </span>
+            </div>
+            <div className="yvt-stat-box">
+              <span className="yvt-stat-label">Winrate</span>
+              <strong
+                className={`yvt-stat-val display-font tabular ${
+                  summaryStats.count > 0
+                    ? summaryStats.winrate >= 55
+                      ? 'text-good'
+                      : summaryStats.winrate < 45
+                        ? 'text-crimson'
+                        : ''
+                    : ''
+                }`}
+              >
+                {summaryStats.count > 0 ? `${summaryStats.winrate.toFixed(0)}%` : '—'}
+              </strong>
+              <span className="yvt-stat-sub">Частка перемог</span>
+            </div>
+            <div className="yvt-stat-box">
+              <span className="yvt-stat-label">Середній ADR</span>
+              <strong
+                className={`yvt-stat-val display-font tabular ${
+                  summaryStats.count > 0
+                    ? summaryStats.avgAdr >= 85
+                      ? 'text-good'
+                      : summaryStats.avgAdr < 68
+                        ? 'text-crimson'
+                        : ''
+                    : ''
+                }`}
+              >
+                {summaryStats.count > 0 ? summaryStats.avgAdr.toFixed(1) : '—'}
+              </strong>
+              <span className="yvt-stat-sub mono">
+                {summaryStats.count > 0 ? `K/D ${summaryStats.avgKd.toFixed(2)}` : '—'}
+              </span>
+            </div>
+            <div className="yvt-stat-box">
+              <span className="yvt-stat-label">Середній KAST%</span>
+              <strong
+                className={`yvt-stat-val display-font tabular ${
+                  summaryStats.count > 0
+                    ? summaryStats.avgKast >= 72
+                      ? 'text-good'
+                      : summaryStats.avgKast < 60
+                        ? 'text-crimson'
+                        : ''
+                    : ''
+                }`}
+              >
+                {summaryStats.count > 0 ? `${summaryStats.avgKast.toFixed(1)}%` : '—'}
+              </strong>
+              <span className="yvt-stat-sub mono">
+                {summaryStats.count > 0 ? `CS-Strafe ${summaryStats.avgCs.toFixed(1)}%` : '—'}
+              </span>
+            </div>
           </div>
-          <div className="yvt-stat-box">
-            <span className="yvt-stat-label">Winrate</span>
-            <strong
-              className={`yvt-stat-val display-font tabular ${
-                summaryStats.winrate >= 55 ? 'text-good' : summaryStats.winrate < 45 ? 'text-crimson' : ''
-              }`}
-            >
-              {summaryStats.count > 0 ? `${summaryStats.winrate.toFixed(0)}%` : '—'}
-            </strong>
-            <span className="yvt-stat-sub">Частка перемог</span>
-          </div>
-          <div className="yvt-stat-box">
-            <span className="yvt-stat-label">Середній ADR</span>
-            <strong
-              className={`yvt-stat-val display-font tabular ${
-                summaryStats.avgAdr >= 85 ? 'text-good' : summaryStats.avgAdr > 0 && summaryStats.avgAdr < 68 ? 'text-crimson' : ''
-              }`}
-            >
-              {summaryStats.count > 0 ? summaryStats.avgAdr.toFixed(1) : '—'}
-            </strong>
-            <span className="yvt-stat-sub mono">K/D {summaryStats.avgKd.toFixed(2)}</span>
-          </div>
-          <div className="yvt-stat-box">
-            <span className="yvt-stat-label">Середній KAST%</span>
-            <strong
-              className={`yvt-stat-val display-font tabular ${
-                summaryStats.avgKast >= 72 ? 'text-good' : summaryStats.avgKast > 0 && summaryStats.avgKast < 60 ? 'text-crimson' : ''
-              }`}
-            >
-              {summaryStats.count > 0 ? `${summaryStats.avgKast.toFixed(1)}%` : '—'}
-            </strong>
-            <span className="yvt-stat-sub mono">CS-Strafe {summaryStats.avgCs.toFixed(1)}%</span>
-          </div>
-        </div>
+        )}
       </section>
 
       {isLoading && !useDemoHistory ? (
@@ -351,7 +599,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           <div className="loading-pulse" />
           <h3>Завантаження історії матчів...</h3>
         </section>
-      ) : entries.length === 0 ? (
+      ) : visibleEntries.length === 0 ? (
         <section className="panel empty-progress-panel">
           <h3>Історія матчів ще порожня</h3>
           <p className="panel-subtitle">
@@ -361,7 +609,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => setUseDemoHistory(true)}
+            onClick={handleShowDemoHistory}
           >
             Показати приклад графіків прогресу
           </button>
@@ -372,7 +620,10 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <h3 className="panel-title">Динаміка форми за останні матчі</h3>
+                <h3 className="panel-title">
+                  Динаміка форми за останні матчі
+                  {selectedMapMeta ? ` · ${selectedMapMeta.label}` : ''}
+                </h3>
                 <p className="panel-subtitle">
                   Середнє значення: <strong className="mono">{chartData?.avg.toFixed(metricMeta.decimals)}{metricMeta.unit}</strong>
                   {chartData?.delta != null && (
@@ -411,7 +662,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
               <div className="trend-chart-wrap">
                 {hoveredPoint && (
                   <div
-                    className="trend-chart-tooltip"
+                    className={`trend-chart-tooltip ${hoveredPoint.y < 105 ? 'flip-bottom' : ''}`}
                     style={{
                       left: `${Math.min(Math.max((hoveredPoint.x / W) * 100, 14), 86)}%`,
                     }}
@@ -542,11 +793,11 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                           y={H - 12}
                           textAnchor="middle"
                           fill={isHov ? '#ffffff' : '#a3a3a3'}
-                          fontSize="9.5"
+                          fontSize={chartData.hasDisambiguatedLabels && chartSeries.length > 10 ? '8.5' : '9.5'}
                           fontFamily="JetBrains Mono, monospace"
                           style={{ fontVariantNumeric: 'tabular-nums' }}
                         >
-                          {formatDateShort(pt.entry.analyzedAtUtc)}
+                          {pt.xLabel}
                         </text>
                       </g>
                     );
@@ -560,16 +811,42 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <h3 className="panel-title">Статистика по картах</h3>
-                <p className="panel-subtitle">Вінрейт, середній K/D, ADR та KAST% на кожній зіграній карті</p>
+                <div className="radar-title-row">
+                  <h3 className="panel-title">Статистика по картах</h3>
+                  {selectedMapMeta && (
+                    <button
+                      type="button"
+                      className="progress-filter-chip"
+                      onClick={() => {
+                        setSelectedMapKey(null);
+                        setHoveredIdx(null);
+                      }}
+                    >
+                      Карта: {selectedMapMeta.label} ✕
+                    </button>
+                  )}
+                </div>
+                <p className="panel-subtitle">
+                  Вінрейт, середній K/D, ADR та KAST% на кожній зіграній карті · натисніть карту для фільтрації
+                </p>
               </div>
             </div>
 
             <div className="map-stats-grid">
-              {mapStats.map((m) => {
+              {mapBreakdown.map((m) => {
                 const wrTone = m.winrate >= 55 ? 'good' : m.winrate < 45 ? 'danger' : 'neutral';
+                const isSelected = effectiveMapKey === m.mapKey;
                 return (
-                  <div key={m.mapKey} className="map-stat-card">
+                  <button
+                    key={m.mapKey}
+                    type="button"
+                    aria-pressed={isSelected}
+                    className={`map-stat-card is-clickable ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      setSelectedMapKey((prev) => (prev === m.mapKey ? null : m.mapKey));
+                      setHoveredIdx(null);
+                    }}
+                  >
                     <div className="map-stat-head">
                       <div>
                         <strong className="map-stat-name display-font">{m.label}</strong>
@@ -588,7 +865,10 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                     </div>
 
                     <div className="map-stat-meta mono">
-                      <span>{m.matches} {pluralMatchesUk(m.matches)} ({m.wins}W-{m.losses}L)</span>
+                      <span>
+                        {m.matches} {pluralMatchesUk(m.matches)} ({m.wins}W · {m.losses}L
+                        {m.draws > 0 ? ` · ${m.draws}D` : ''})
+                      </span>
                     </div>
 
                     <div className="map-stat-metrics">
@@ -605,7 +885,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                         <strong className="mono tabular">{m.avgKast.toFixed(0)}%</strong>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -615,8 +895,15 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
           <section className="panel">
             <div className="panel-header compact">
               <div>
-                <h3 className="panel-title">Останні проаналізовані матчі</h3>
-                <p className="panel-subtitle">Повний журнал із можливістю видалити будь-який запис</p>
+                <h3 className="panel-title">
+                  Останні проаналізовані матчі
+                  {selectedMapMeta ? ` · ${selectedMapMeta.label}` : ''}
+                </h3>
+                <p className="panel-subtitle">
+                  {selectedMapMeta
+                    ? `Показано ${visibleEntries.length} ${pluralMatchesUk(visibleEntries.length)} на карті ${selectedMapMeta.label}`
+                    : 'Повний журнал із можливістю видалити будь-який запис'}
+                </p>
               </div>
             </div>
 
@@ -638,7 +925,7 @@ export default function ProgressPage({ isMockMode = false, refreshKey = 0 }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {entries.map((e) => {
+                  {visibleEntries.map((e) => {
                     const ovr = Math.round(
                       ((e.aimScore || 0) +
                         (e.positioningScore || 0) +

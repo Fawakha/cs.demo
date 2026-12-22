@@ -46,6 +46,23 @@ function getSideColor(side) {
   return side === 'CT' ? '#38BDF8' : '#F59E0B';
 }
 
+function cloneElementsSnapshot(list) {
+  return list.map((el) =>
+    Array.isArray(el.points)
+      ? { ...el, points: el.points.map((p) => ({ ...p })) }
+      : { ...el }
+  );
+}
+
+function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-4) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 function normalizeElement(el) {
   if (!el || typeof el !== 'object') return el;
   const floor = el.floor === 'lower' ? 'lower' : 'upper';
@@ -529,6 +546,9 @@ function drawNuanceHighlight(ctx, nuance, pulse) {
 
 function drawMoveHandles(ctx, elements, activeTarget) {
   ctx.save();
+  const activePlayerIds = new Set(
+    elements.filter((item) => item.kind === 'player').map((item) => item.id)
+  );
 
   // Subtle grab rings on arrow points & grenade throw/landing points so draggable anchors are unmistakable
   for (const el of elements) {
@@ -540,6 +560,10 @@ function drawMoveHandles(ctx, elements, activeTarget) {
           activeTarget?.kind === 'arrow-point' &&
           activeTarget.elementId === el.id &&
           activeTarget.pointIndex === i;
+        // Skip the start handle when bound to a player so it never obscures player number 1–5
+        if (i === 0 && el.playerId && (activePlayerIds.has(el.playerId) || !isHot)) {
+          continue;
+        }
         ctx.beginPath();
         ctx.arc(p.x, p.y, isHot ? 10 : 6.5, 0, Math.PI * 2);
         ctx.fillStyle = isHot ? 'rgba(255, 42, 68, 0.9)' : 'rgba(248, 250, 252, 0.85)';
@@ -610,6 +634,116 @@ function drawMoveHandles(ctx, elements, activeTarget) {
   ctx.restore();
 }
 
+function renderBoardCanvas(
+  ctx,
+  {
+    logicalScale,
+    radarImg,
+    visibleElements,
+    draftElement = null,
+    mapScale,
+    activeTool,
+    hoverMoveTarget = null,
+    snapTarget = null,
+    hoveredNuance = null,
+    multiLevelCfg = null,
+    currentFloor = 'upper',
+    timestamp = 0,
+    includeUiOverlays = true,
+  }
+) {
+  ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
+  ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  if (radarImg) {
+    ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillStyle = 'rgba(8, 9, 13, 0.2)';
+    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  } else {
+    ctx.fillStyle = '#09090C';
+    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  }
+
+  const activePlayerIds = new Set(
+    visibleElements.filter((el) => el.kind === 'player').map((el) => el.id)
+  );
+
+  const effectiveDraft = includeUiOverlays ? draftElement : null;
+  const renderList =
+    effectiveDraft && effectiveDraft.kind !== 'arrow-extend'
+      ? [...visibleElements, { ...effectiveDraft, _preview: true }]
+      : visibleElements;
+
+  // 1. Freehand strokes
+  for (const el of renderList) {
+    if (el.kind !== 'pen' || !el.points?.length) continue;
+    ctx.save();
+    ctx.strokeStyle = el.color || '#FF2A44';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(el.points[0].x, el.points[0].y);
+    for (let i = 1; i < el.points.length; i++) {
+      ctx.lineTo(el.points[i].x, el.points[i].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Multi-segment movement arrows (polylines)
+  for (const el of renderList) {
+    if (el.kind !== 'arrow' && el.type !== 'arrow') continue;
+    const color = el.color || getSideColor(el.side);
+    const isBeingExtended =
+      effectiveDraft?.kind === 'arrow-extend' && effectiveDraft.targetArrowId === el.id;
+    const pts = isBeingExtended
+      ? [...el.points, effectiveDraft.toPoint]
+      : el.points;
+
+    drawPolylineArrow(ctx, pts, color, {
+      isPreview: Boolean(el._preview),
+      previewLastSegment: isBeingExtended,
+      playerNumber: el.playerNumber ?? null,
+      hasLinkedPlayer: Boolean(el.playerId && activePlayerIds.has(el.playerId)),
+    });
+  }
+
+  // 3. Grenades (trajectory + final zone)
+  for (const el of renderList) {
+    if (el.kind !== 'grenade') continue;
+    drawGrenadeElement(ctx, el, mapScale, Boolean(el._preview));
+  }
+
+  // 4. Players on top
+  for (const el of renderList) {
+    if (el.kind !== 'player') continue;
+    drawPlayerMarker(ctx, el);
+  }
+
+  if (!includeUiOverlays) {
+    return false;
+  }
+
+  // 5. Drag-to-Move handles & active hover/drag highlight
+  if (activeTool === 'move') {
+    drawMoveHandles(ctx, visibleElements, hoverMoveTarget);
+  }
+
+  // 6. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
+  if (activeTool === 'arrow' && !effectiveDraft && snapTarget) {
+    drawSnapIndicator(ctx, snapTarget);
+  }
+
+  // 7. Pulsing tactical nuance highlight on top (only if matching active floor)
+  if (hoveredNuance && (!multiLevelCfg || (hoveredNuance.floor || 'upper') === currentFloor)) {
+    const pulse = (Math.sin(timestamp / 220) + 1) / 2;
+    drawNuanceHighlight(ctx, hoveredNuance, pulse);
+    return true;
+  }
+
+  return false;
+}
+
 function loadSavedStrats() {
   try {
     const raw = localStorage.getItem(STRATS_STORAGE_KEY);
@@ -631,6 +765,7 @@ export default function TacticBoard() {
   const dragMoveRef = useRef(null);
   const dragHandlersRef = useRef({ move: () => {}, up: () => {} });
   const saveNoticeTimerRef = useRef(null);
+  const draftsByMapRef = useRef({});
 
   const [mapKey, setMapKey] = useState('de_mirage');
   const [activeFloor, setActiveFloor] = useState('upper');
@@ -638,6 +773,7 @@ export default function TacticBoard() {
   const [activeTool, setActiveTool] = useState('player');
   const [selectedRole, setSelectedRole] = useState('Entry');
   const [stratName, setStratName] = useState('');
+  const [loadedStratId, setLoadedStratId] = useState(null);
   const [elements, setElements] = useState([]);
   const [undoStack, setUndoStack] = useState([]);
   const [draftElement, setDraftElement] = useState(null);
@@ -792,13 +928,55 @@ export default function TacticBoard() {
 
   handleUndoRef.current = handleUndo;
 
-  // Ctrl+Z keyboard shortcut for Undo
+  // Keyboard shortcuts: Ctrl+Z undo, V (move), 1–7 (tools), T/C (side)
   useEffect(() => {
+    const isEditableNode = (node) =>
+      Boolean(
+        node &&
+          (node.tagName === 'INPUT' ||
+            node.tagName === 'TEXTAREA' ||
+            node.tagName === 'SELECT' ||
+            node.isContentEditable)
+      );
+
     const onKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        if (document.activeElement?.tagName === 'INPUT') return;
+      if (isEditableNode(e.target) || isEditableNode(document.activeElement)) return;
+
+      const key = (e.key || '').toLowerCase();
+      const isNonLatin = !/^[a-z]$/.test(key);
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || (isNonLatin && e.code === 'KeyZ'))) {
         e.preventDefault();
         handleUndoRef.current();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (key === 'v' || (isNonLatin && e.code === 'KeyV')) {
+        e.preventDefault();
+        setActiveTool('move');
+        return;
+      }
+
+      if (key >= '1' && key <= '7') {
+        const tool = TOOLS[Number(key)];
+        if (tool) {
+          e.preventDefault();
+          setActiveTool(tool.key);
+        }
+        return;
+      }
+
+      if (key === 't' || (isNonLatin && e.code === 'KeyT')) {
+        e.preventDefault();
+        setSide('T');
+        return;
+      }
+
+      if (key === 'c' || (isNonLatin && e.code === 'KeyC')) {
+        e.preventDefault();
+        setSide('CT');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -826,8 +1004,15 @@ export default function TacticBoard() {
   }, [isDraggingMove]);
 
   const evaluation = useMemo(
-    () => evaluateTactic({ elements, side, mapScale: mapConfig.scale, mapKey }),
-    [elements, side, mapConfig.scale, mapKey]
+    () =>
+      evaluateTactic({
+        elements,
+        side,
+        mapScale: mapConfig.scale,
+        mapKey,
+        activeFloor: currentFloor,
+      }),
+    [elements, side, mapConfig.scale, mapKey, currentFloor]
   );
 
   // Clear hovered nuance if it disappeared after user covered it with utility or cleared the board
@@ -992,87 +1177,22 @@ export default function TacticBoard() {
     let animId = null;
 
     const drawFrame = (timestamp = 0) => {
-      ctx.setTransform(logicalScale, 0, 0, logicalScale, 0, 0);
-      ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-      if (radarImg) {
-        ctx.drawImage(radarImg, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
-        ctx.fillStyle = 'rgba(8, 9, 13, 0.2)';
-        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-      } else {
-        ctx.fillStyle = '#09090C';
-        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-      }
-
-      const activePlayerIds = new Set(
-        visibleElements.filter((el) => el.kind === 'player').map((el) => el.id)
-      );
-
-      const renderList =
-        draftElement && draftElement.kind !== 'arrow-extend'
-          ? [...visibleElements, { ...draftElement, _preview: true }]
-          : visibleElements;
-
-      // 1. Freehand strokes
-      for (const el of renderList) {
-        if (el.kind !== 'pen' || !el.points?.length) continue;
-        ctx.save();
-        ctx.strokeStyle = el.color || '#FF2A44';
-        ctx.lineWidth = 3.5;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(el.points[0].x, el.points[0].y);
-        for (let i = 1; i < el.points.length; i++) {
-          ctx.lineTo(el.points[i].x, el.points[i].y);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 2. Multi-segment movement arrows (polylines)
-      for (const el of renderList) {
-        if (el.kind !== 'arrow' && el.type !== 'arrow') continue;
-        const color = el.color || getSideColor(el.side);
-        const isBeingExtended =
-          draftElement?.kind === 'arrow-extend' && draftElement.targetArrowId === el.id;
-        const pts = isBeingExtended
-          ? [...el.points, draftElement.toPoint]
-          : el.points;
-
-        drawPolylineArrow(ctx, pts, color, {
-          isPreview: Boolean(el._preview),
-          previewLastSegment: isBeingExtended,
-          playerNumber: el.playerNumber ?? null,
-          hasLinkedPlayer: Boolean(el.playerId && activePlayerIds.has(el.playerId)),
-        });
-      }
-
-      // 3. Grenades (trajectory + final zone)
-      for (const el of renderList) {
-        if (el.kind !== 'grenade') continue;
-        drawGrenadeElement(ctx, el, mapConfig.scale, Boolean(el._preview));
-      }
-
-      // 4. Players on top
-      for (const el of renderList) {
-        if (el.kind !== 'player') continue;
-        drawPlayerMarker(ctx, el);
-      }
-
-      // 5. Drag-to-Move handles & active hover/drag highlight
-      if (activeTool === 'move') {
-        drawMoveHandles(ctx, visibleElements, hoverMoveTarget);
-      }
-
-      // 6. Magnetic snap ring when hovering arrow endpoint or player marker in Arrow mode
-      if (activeTool === 'arrow' && !draftElement && snapTarget) {
-        drawSnapIndicator(ctx, snapTarget);
-      }
-
-      // 7. Pulsing tactical nuance highlight on top (only if matching active floor)
-      if (hoveredNuance && (!multiLevelCfg || (hoveredNuance.floor || 'upper') === currentFloor)) {
-        const pulse = (Math.sin(timestamp / 220) + 1) / 2;
-        drawNuanceHighlight(ctx, hoveredNuance, pulse);
+      const shouldAnimate = renderBoardCanvas(ctx, {
+        logicalScale,
+        radarImg,
+        visibleElements,
+        draftElement,
+        mapScale: mapConfig.scale,
+        activeTool,
+        hoverMoveTarget,
+        snapTarget,
+        hoveredNuance,
+        multiLevelCfg,
+        currentFloor,
+        timestamp,
+        includeUiOverlays: true,
+      });
+      if (shouldAnimate) {
         animId = requestAnimationFrame(drawFrame);
       }
     };
@@ -1109,6 +1229,7 @@ export default function TacticBoard() {
   };
 
   const handlePointerDown = (e) => {
+    if (e.button != null && e.button !== 0) return;
     const pt = getCanvasPoint(e);
     if (!pt) return;
 
@@ -1116,16 +1237,17 @@ export default function TacticBoard() {
       const target = findDraggableTarget(pt);
       if (!target) return;
       // Save deep-enough snapshot before drag so Undo reverts cleanly in one step
-      const prevSnapshot = elements.map((el) =>
-        Array.isArray(el.points)
-          ? { ...el, points: el.points.map((p) => ({ ...p })) }
-          : { ...el }
-      );
+      const prevSnapshot = cloneElementsSnapshot(elements);
+      const draggedEl = elements.find((el) => el.id === target.elementId);
+      const origSide = draggedEl?.side || side;
+      const origColor = draggedEl?.color || getSideColor(origSide);
       dragMoveRef.current = {
         target,
         startPt: pt,
         moved: false,
         prevSnapshot,
+        origSide,
+        origColor,
       };
       setHoverMoveTarget(target);
       setIsDraggingMove(true);
@@ -1147,7 +1269,7 @@ export default function TacticBoard() {
       }
 
       const newPlayer = {
-        id: `p-${Date.now()}`,
+        id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind: 'player',
         floor: currentFloor,
         side,
@@ -1156,6 +1278,7 @@ export default function TacticBoard() {
         x: pt.x,
         y: pt.y,
       };
+      const prevSnapshot = oldestPlayer ? cloneElementsSnapshot(elements) : null;
       // If already 5 players on this side, cycle by replacing the oldest placed player of this side
       setElements((prev) => {
         const filtered = oldestPlayer
@@ -1163,7 +1286,12 @@ export default function TacticBoard() {
           : prev;
         return [...filtered, newPlayer];
       });
-      setUndoStack((prev) => [...prev, { kind: 'add-element', elementId: newPlayer.id }]);
+      setUndoStack((prev) => [
+        ...prev,
+        oldestPlayer
+          ? { kind: 'move-snapshot', prevElements: prevSnapshot }
+          : { kind: 'add-element', elementId: newPlayer.id },
+      ]);
       return;
     }
 
@@ -1270,11 +1398,12 @@ export default function TacticBoard() {
             const nextPts = el.points.map((p, idx) =>
               idx === target.pointIndex ? { x: pt.x, y: pt.y } : p
             );
-            // If dragging the origin point (idx 0) away from its bound player, unlink; if dropped on a player, relink
+            // If dragging the origin point (idx 0) away from its bound player, unlink; only snap/relink to same-side players
             if (target.pointIndex === 0) {
               const nearPlayer = prev.find(
                 (cand) =>
                   cand.kind === 'player' &&
+                  cand.side === drag.origSide &&
                   (cand.floor === 'lower' ? 'lower' : 'upper') === currentFloor &&
                   Math.hypot(cand.x - pt.x, cand.y - pt.y) <= SNAP_RADIUS_PX
               );
@@ -1289,7 +1418,14 @@ export default function TacticBoard() {
                   points: nextPts,
                 };
               }
-              return { ...el, playerId: null, playerNumber: null, points: nextPts };
+              return {
+                ...el,
+                playerId: null,
+                playerNumber: null,
+                side: drag.origSide,
+                color: drag.origColor,
+                points: nextPts,
+              };
             }
             return { ...el, points: nextPts };
           }
@@ -1469,6 +1605,105 @@ export default function TacticBoard() {
     handlePointerUp();
   };
 
+  const handleContextMenu = (e) => {
+    e.preventDefault();
+    const pt = getCanvasPoint(e);
+    if (!pt) return;
+
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
+    setDraftElement(null);
+
+    let targetId = findDraggableTarget(pt, visibleElements)?.elementId || null;
+
+    if (!targetId) {
+      const hitRadius = 12;
+      for (let i = visibleElements.length - 1; i >= 0; i--) {
+        const el = visibleElements[i];
+        if (el.kind === 'arrow' || el.type === 'arrow') {
+          const pts = el.points || [];
+          for (let j = 0; j < pts.length - 1; j++) {
+            if (pointToSegmentDist(pt.x, pt.y, pts[j].x, pts[j].y, pts[j + 1].x, pts[j + 1].y) <= hitRadius) {
+              targetId = el.id;
+              break;
+            }
+          }
+        } else if (el.kind === 'grenade') {
+          if (pointToSegmentDist(pt.x, pt.y, el.x1, el.y1, el.x2, el.y2) <= hitRadius) {
+            targetId = el.id;
+          }
+        } else if (el.kind === 'pen' && Array.isArray(el.points) && el.points.length > 0) {
+          const pts = el.points;
+          if (pts.length === 1) {
+            if (Math.hypot(pt.x - pts[0].x, pt.y - pts[0].y) <= hitRadius) {
+              targetId = el.id;
+            }
+          } else {
+            for (let j = 0; j < pts.length - 1; j++) {
+              if (pointToSegmentDist(pt.x, pt.y, pts[j].x, pts[j].y, pts[j + 1].x, pts[j + 1].y) <= hitRadius) {
+                targetId = el.id;
+                break;
+              }
+            }
+          }
+        }
+        if (targetId) break;
+      }
+    }
+
+    if (!targetId) return;
+
+    const deletedEl = elements.find((el) => el.id === targetId);
+    if (!deletedEl) return;
+
+    const prevSnapshot = cloneElementsSnapshot(elements);
+    setUndoStack((prev) => [...prev, { kind: 'move-snapshot', prevElements: prevSnapshot }]);
+    setElements((prev) =>
+      prev.reduce((acc, el) => {
+        if (el.id === targetId) return acc;
+        if (
+          deletedEl.kind === 'player' &&
+          (el.kind === 'arrow' || el.type === 'arrow') &&
+          el.playerId === targetId
+        ) {
+          acc.push({ ...el, playerId: null, playerNumber: null });
+          return acc;
+        }
+        acc.push(el);
+        return acc;
+      }, [])
+    );
+    setHoverMoveTarget((prev) => (prev?.elementId === targetId ? null : prev));
+    setSnapTarget((prev) =>
+      prev && (prev.arrowId === targetId || prev.playerId === targetId) ? null : prev
+    );
+  };
+
+  const handleSelectMap = (nextMapKey) => {
+    setConfirmClear(false);
+    if (nextMapKey === mapKey) return;
+
+    draftsByMapRef.current[mapKey] = {
+      elements,
+      undoStack,
+      stratName,
+    };
+
+    const restored = draftsByMapRef.current[nextMapKey];
+    setMapKey(nextMapKey);
+    setActiveFloor('upper');
+    setElements(restored ? restored.elements : []);
+    setUndoStack(restored ? restored.undoStack : []);
+    setStratName(restored ? restored.stratName : '');
+    setLoadedStratId(null);
+    setDraftElement(null);
+    setHoveredNuance(null);
+    setSnapTarget(null);
+    setHoverMoveTarget(null);
+    dragMoveRef.current = null;
+    setIsDraggingMove(false);
+  };
+
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteStratId, setConfirmDeleteStratId] = useState(null);
 
@@ -1491,8 +1726,9 @@ export default function TacticBoard() {
       return;
     }
     setConfirmClear(false);
-    setUndoStack((prev) => [...prev, { kind: 'move-snapshot', prevElements: elements }]);
+    setUndoStack((prev) => [...prev, { kind: 'move-snapshot', prevElements: cloneElementsSnapshot(elements) }]);
     setElements([]);
+    setLoadedStratId(null);
     setDraftElement(null);
     setSnapTarget(null);
     setHoverMoveTarget(null);
@@ -1500,23 +1736,8 @@ export default function TacticBoard() {
     setIsDraggingMove(false);
   };
 
-  const handleSaveStrat = () => {
-    const title = stratName.trim() || `${mapConfig.label} ${side} Strat #${savedStrats.length + 1}`;
-    const entry = {
-      id: `strat-${Date.now()}`,
-      name: title,
-      mapKey,
-      side,
-      score: evaluation.overallScore,
-      elements,
-      savedAt: new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const next = [entry, ...savedStrats].slice(0, 20);
-    setSavedStrats(next);
-    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
-    setStratName('');
-    setSaveNotice(`Збережено «${title}»`);
+  const showSaveNotice = (message) => {
+    setSaveNotice(message);
     if (saveNoticeTimerRef.current) {
       clearTimeout(saveNoticeTimerRef.current);
     }
@@ -1526,17 +1747,96 @@ export default function TacticBoard() {
     }, 2500);
   };
 
+  const handleSaveStrat = (asCopy = false) => {
+    if (elements.length === 0) return;
+
+    const existingIndex =
+      !asCopy && loadedStratId
+        ? savedStrats.findIndex((s) => s.id === loadedStratId)
+        : -1;
+    const loadedExisting = loadedStratId
+      ? savedStrats.find((s) => s.id === loadedStratId)
+      : null;
+
+    let title = stratName.trim();
+    if (!title) {
+      title = `${mapConfig.label} ${side} Strat #${savedStrats.length + 1}`;
+    } else if (asCopy && loadedExisting && title === loadedExisting.name) {
+      title = `${title} (копія)`;
+    }
+
+    const savedAt = new Date().toLocaleTimeString('uk-UA', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const snapshotElements = cloneElementsSnapshot(elements);
+
+    let next;
+    if (existingIndex >= 0) {
+      const updated = {
+        ...savedStrats[existingIndex],
+        name: title,
+        mapKey,
+        side,
+        score: evaluation.overallScore,
+        elements: snapshotElements,
+        savedAt,
+      };
+      next = savedStrats.map((s, idx) => (idx === existingIndex ? updated : s));
+      setSavedStrats(next);
+      localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
+      setStratName(title);
+      showSaveNotice(`Оновлено «${title}»`);
+      return;
+    }
+
+    const entry = {
+      id: `strat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: title,
+      mapKey,
+      side,
+      score: evaluation.overallScore,
+      elements: snapshotElements,
+      savedAt,
+    };
+
+    next = [entry, ...savedStrats].slice(0, 20);
+    setSavedStrats(next);
+    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
+    setLoadedStratId(entry.id);
+    setStratName(title);
+    showSaveNotice(`Збережено «${title}»`);
+  };
+
   const handleLoadStrat = (strat) => {
+    if (strat.mapKey !== mapKey) {
+      draftsByMapRef.current[mapKey] = {
+        elements,
+        undoStack,
+        stratName,
+      };
+    }
+    const normalizedElements = (strat.elements || []).map(normalizeElement);
+    draftsByMapRef.current[strat.mapKey] = {
+      elements: normalizedElements,
+      undoStack: [],
+      stratName: strat.name,
+    };
+
+    setConfirmClear(false);
     setMapKey(strat.mapKey);
+    setActiveFloor('upper');
     setSide(strat.side);
-    setElements((strat.elements || []).map(normalizeElement));
+    setElements(normalizedElements);
     setUndoStack([]);
     setDraftElement(null);
+    setHoveredNuance(null);
     setSnapTarget(null);
     setHoverMoveTarget(null);
     dragMoveRef.current = null;
     setIsDraggingMove(false);
     setStratName(strat.name);
+    setLoadedStratId(strat.id);
   };
 
   const handleDeleteStrat = (id) => {
@@ -1545,6 +1845,9 @@ export default function TacticBoard() {
       return;
     }
     setConfirmDeleteStratId(null);
+    if (loadedStratId === id) {
+      setLoadedStratId(null);
+    }
     const next = savedStrats.filter((s) => s.id !== id);
     setSavedStrats(next);
     localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
@@ -1553,11 +1856,34 @@ export default function TacticBoard() {
   const handleExportPng = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const exportCanvas = document.createElement('canvas');
+    const exportSize = Math.max(CANVAS_SIZE, canvas.width || CANVAS_SIZE);
+    exportCanvas.width = exportSize;
+    exportCanvas.height = exportSize;
+    const exportCtx = exportCanvas.getContext('2d');
+    if (!exportCtx) return;
+
+    renderBoardCanvas(exportCtx, {
+      logicalScale: exportSize / CANVAS_SIZE,
+      radarImg,
+      visibleElements,
+      draftElement: null,
+      mapScale: mapConfig.scale,
+      activeTool,
+      hoverMoveTarget: null,
+      snapTarget: null,
+      hoveredNuance: null,
+      multiLevelCfg,
+      currentFloor,
+      timestamp: 0,
+      includeUiOverlays: false,
+    });
+
     const link = document.createElement('a');
     const cleanName = (stratName.trim() || `${mapKey}_${side}_strat`)
       .replace(/[^a-zA-Z0-9а-яА-ЯіІїЇєЄ_-]/g, '_');
     link.download = `${cleanName}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = exportCanvas.toDataURL('image/png');
     link.click();
   };
 
@@ -1576,6 +1902,9 @@ export default function TacticBoard() {
           <div>
             <h2 className="panel-title">Тактична дошка (Strat Maker)</h2>
             <p className="panel-subtitle">{currentToolMeta.hint}</p>
+            <p className="tactic-hotkey-hint mono">
+              ПКМ — видалити елемент · V (переміщення), 1–7 (інструменти), T/C (сторона)
+            </p>
           </div>
 
           <div className="tactic-map-pills" role="group" aria-label="Вибір карти">
@@ -1584,10 +1913,7 @@ export default function TacticBoard() {
                 key={m.key}
                 type="button"
                 className={`traj-pill ${mapKey === m.key ? 'active' : ''}`}
-                onClick={() => {
-                  setConfirmClear(false);
-                  setMapKey(m.key);
-                }}
+                onClick={() => handleSelectMap(m.key)}
               >
                 {m.label}
               </button>
@@ -1602,6 +1928,7 @@ export default function TacticBoard() {
               type="button"
               className={`side-switch-btn side-btn-t ${side === 'T' ? 'active' : ''}`}
               onClick={() => setSide('T')}
+              title="Атака (T) — клавіша T"
             >
               Атака (T)
             </button>
@@ -1609,6 +1936,7 @@ export default function TacticBoard() {
               type="button"
               className={`side-switch-btn side-btn-ct ${side === 'CT' ? 'active' : ''}`}
               onClick={() => setSide('CT')}
+              title="Захист (CT) — клавіша C"
             >
               Захист (CT)
             </button>
@@ -1640,12 +1968,13 @@ export default function TacticBoard() {
           )}
 
           <div className="tool-pills">
-            {TOOLS.map((tool) => (
+            {TOOLS.map((tool, index) => (
               <button
                 key={tool.key}
                 type="button"
                 className={`tool-btn tool-${tool.key} ${activeTool === tool.key ? 'active' : ''}`}
                 onClick={() => setActiveTool(tool.key)}
+                title={`${tool.label} (${index === 0 ? 'V' : index})`}
               >
                 <span aria-hidden="true">{tool.icon}</span>
                 <span>{tool.label}</span>
@@ -1686,6 +2015,7 @@ export default function TacticBoard() {
                 onMouseMove={handlePointerMove}
                 onMouseUp={handlePointerUp}
                 onMouseLeave={handlePointerLeave}
+                onContextMenu={handleContextMenu}
               />
             </div>
 
@@ -1726,15 +2056,35 @@ export default function TacticBoard() {
                 placeholder="Назва тактики (наприклад, Mirage A Split через Connector)"
                 value={stratName}
                 onChange={(e) => setStratName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveStrat(false);
+                  }
+                }}
               />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleSaveStrat}
-                disabled={elements.length === 0}
-              >
-                Зберегти тактику
-              </button>
+              <div className="strat-save-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleSaveStrat(false)}
+                  disabled={elements.length === 0}
+                  title={loadedStratId ? 'Оновити поточну збережену тактику' : 'Зберегти тактику'}
+                >
+                  Зберегти тактику
+                </button>
+                {loadedStratId && (
+                  <button
+                    type="button"
+                    className="btn-save-copy"
+                    onClick={() => handleSaveStrat(true)}
+                    disabled={elements.length === 0}
+                    title="Зберегти як нову окрему копію"
+                  >
+                    Як копію
+                  </button>
+                )}
+              </div>
               {saveNotice && (
                 <span className="save-notice mono" role="status" aria-live="polite">
                   {saveNotice}
@@ -1743,33 +2093,8 @@ export default function TacticBoard() {
             </div>
           </div>
 
-          {/* Right Panel: Optional Player Role Picker (zero canvas jump!) + TacticEvaluator + Saved Strats */}
+          {/* Right Panel: TacticEvaluator (pinned top, zero jump!) + Optional Player Role Picker + Nuances + Saved Strats */}
           <aside className="tactic-evaluator-col">
-            {activeTool === 'player' && (
-              <div className="evaluator-card role-sidebar-card">
-                <span className="role-bar-label">Роль гравця на карті</span>
-                <div className="role-presets">
-                  {ROLE_PRESETS.map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      className={`traj-pill ${selectedRole === role ? 'active' : ''}`}
-                      onClick={() => setSelectedRole(role)}
-                    >
-                      {role}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  className="input role-input"
-                  placeholder="Своя роль..."
-                  value={selectedRole}
-                  onChange={(e) => setSelectedRole(e.target.value.slice(0, 14))}
-                />
-              </div>
-            )}
-
             <div className="evaluator-card">
               <div className="evaluator-score-head">
                 <div>
@@ -1868,6 +2193,31 @@ export default function TacticBoard() {
                 </div>
               )}
             </div>
+
+            {activeTool === 'player' && (
+              <div className="evaluator-card role-sidebar-card">
+                <span className="role-bar-label">Роль гравця на карті</span>
+                <div className="role-presets">
+                  {ROLE_PRESETS.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      className={`traj-pill ${selectedRole === role ? 'active' : ''}`}
+                      onClick={() => setSelectedRole(role)}
+                    >
+                      {role}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  className="input role-input"
+                  placeholder="Своя роль..."
+                  value={selectedRole}
+                  onChange={(e) => setSelectedRole(e.target.value.slice(0, 14))}
+                />
+              </div>
+            )}
 
             {/* Map-specific tactical nuances & risk zones with interactive canvas pulse highlight */}
             <div className="evaluator-card nuances-card">

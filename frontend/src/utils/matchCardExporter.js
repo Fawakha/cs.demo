@@ -239,11 +239,11 @@ function drawMiniSkillPentagon(ctx, cx, cy, maxR, skill, kastPct) {
     const ly = out.y + a.dy;
     ctx.textAlign = a.align;
     ctx.textBaseline = 'middle';
-    ctx.font = '700 12px "Chakra Petch", "Segoe UI", sans-serif';
+    ctx.font = '700 12px "Inter", "Segoe UI", sans-serif';
     ctx.fillStyle = '#9AA4B6';
     ctx.fillText(a.label, lx, ly - 7);
 
-    ctx.font = '700 16px "Chakra Petch", "Segoe UI", sans-serif';
+    ctx.font = '700 16px "Inter", "Segoe UI", sans-serif';
     ctx.fillStyle = getToneHex(a.val, 75, 55);
     ctx.fillText(`${Math.round(a.val)}`, lx, ly + 10);
   });
@@ -347,7 +347,7 @@ export async function exportMatchCardPng(data) {
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 24px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 24px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#F8FAFC';
   ctx.fillText('CS2', bx + 50, by + 19);
   const cs2W = ctx.measureText('CS2').width;
@@ -378,7 +378,7 @@ export async function exportMatchCardPng(data) {
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.font = '700 14px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 14px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = statusAccent;
   ctx.fillText(statusLabel, 48 + 67, 142);
 
@@ -390,13 +390,13 @@ export async function exportMatchCardPng(data) {
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.textAlign = 'center';
-  ctx.font = '700 14px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 14px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#E2E8F0';
   ctx.fillText(`${mapLabel.toUpperCase()} · ${mapKey || 'CS2'}`, 194 + 97.5, 142);
 
   // Score Display
   ctx.textAlign = 'left';
-  ctx.font = '700 84px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 84px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = statusAccent;
   const s1 = String(teamScore);
   ctx.fillText(s1, 48, 224);
@@ -426,12 +426,12 @@ export async function exportMatchCardPng(data) {
   ctx.fill();
 
   ctx.textAlign = 'center';
-  ctx.font = '700 20px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 20px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText((data.playerName || 'CS').slice(0, 2).toUpperCase(), 85, 314);
 
   ctx.textAlign = 'left';
-  ctx.font = '700 26px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 26px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#F8FAFC';
   const truncName = (data.playerName || 'Player').length > 22
     ? `${data.playerName.slice(0, 21)}…`
@@ -452,13 +452,13 @@ export async function exportMatchCardPng(data) {
       label: 'K / D',
       val: kd.toFixed(2),
       sub: `${summary.kills ?? 0}K / ${summary.deaths ?? 0}D`,
-      color: getToneHex(kd, 1.15, 0.95),
+      color: getToneHex(kd, 1.2, 0.9),
     },
     {
       label: 'ADR',
       val: adr.toFixed(1),
       sub: `${summary.totalDamage ?? 0} DMG`,
-      color: getToneHex(adr, 85, 68),
+      color: getToneHex(adr, 80, 68),
     },
     {
       label: 'KAST%',
@@ -491,11 +491,11 @@ export async function exportMatchCardPng(data) {
     ctx.fillRect(tx + 14, ty, 36, 3);
 
     ctx.textAlign = 'left';
-    ctx.font = '700 12px "Chakra Petch", "Segoe UI", sans-serif';
+    ctx.font = '700 12px "Inter", "Segoe UI", sans-serif';
     ctx.fillStyle = '#9AA4B6';
     ctx.fillText(t.label, tx + 14, ty + 24);
 
-    ctx.font = '700 32px "Chakra Petch", "Segoe UI", sans-serif';
+    ctx.font = '700 32px "Inter", "Segoe UI", sans-serif';
     ctx.fillStyle = t.color;
     ctx.fillText(t.val, tx + 14, ty + 58);
 
@@ -517,7 +517,7 @@ export async function exportMatchCardPng(data) {
   ctx.stroke();
 
   ctx.textAlign = 'left';
-  ctx.font = '700 16px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 16px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#F8FAFC';
   ctx.fillText('SKILL PROFILE', rx + 22, ry + 30);
 
@@ -532,11 +532,11 @@ export async function exportMatchCardPng(data) {
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.font = '700 13px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 13px "Inter", "Segoe UI", sans-serif';
   ctx.fillStyle = '#9AA4B6';
   ctx.fillText('OVR', rx + rw - 76, ry + 30);
   ctx.fillStyle = getToneHex(ovr, 75, 55);
-  ctx.font = '700 16px "Chakra Petch", "Segoe UI", sans-serif';
+  ctx.font = '700 16px "Inter", "Segoe UI", sans-serif';
   ctx.fillText(String(ovr), rx + rw - 42, ry + 30);
 
   // 6. Bottom Highlights Strip (3 Match Achievements)

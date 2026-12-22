@@ -398,9 +398,21 @@ h2.panel-title {
 
 .analysis-drawer-trigger {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--accent-primary);
+}
+
+.analysis-drawer-chevron {
+  display: inline-block;
+  transition: transform 0.16s ease;
+}
+
+.analysis-drawer[open] .analysis-drawer-chevron {
+  transform: rotate(180deg);
 }
 
 .analysis-drawer-bar:hover .analysis-drawer-trigger {
@@ -2993,11 +3005,30 @@ h2.panel-title {
 }
 
 .timeline-ticks {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  height: 16px;
+  width: 100%;
   margin-top: 4px;
   font-size: 0.72rem;
   color: var(--text-muted);
+}
+
+.timeline-ticks .tl-tick-start {
+  position: absolute;
+  left: 0;
+  white-space: nowrap;
+}
+
+.timeline-ticks .tl-tick-mark {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.timeline-ticks .tl-tick-end {
+  position: absolute;
+  right: 0;
+  white-space: nowrap;
 }
 
 /* Expanded round detail */
@@ -3012,12 +3043,44 @@ h2.panel-title {
   gap: 10px;
 }
 
+.round-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .round-detail-summary {
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.btn-round-2d {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.btn-round-2d:hover {
+  background: var(--accent-primary-btn);
+  border-color: var(--accent-primary-btn);
+  color: var(--accent-primary-ink);
 }
 
 .event-feed {
@@ -3035,6 +3098,33 @@ h2.panel-title {
   font-size: 0.77rem;
   border: 1px solid var(--border);
   background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+}
+
+.event-chip-btn {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.event-chip-btn:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+
+.event-chip-btn:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.event-jump-arrow {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  transition: color 0.14s ease;
+}
+
+.event-chip-btn:hover .event-jump-arrow {
+  color: var(--accent-primary);
 }
 
 .event-kill {
@@ -3280,7 +3370,7 @@ h2.panel-title {
 }
 
 .tone-text-neutral {
-  color: var(--accent-amber-text);
+  color: var(--text-primary);
 }
 
 .tone-text-warning {
@@ -3296,7 +3386,7 @@ h2.panel-title {
 }
 
 .skill-fill-neutral {
-  background: var(--accent-amber);
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .skill-fill-danger {
@@ -3919,8 +4009,13 @@ h2.panel-title {
   align-items: stretch;
 }
 
-.deep-incident-card {
+.deep-incident-card,
+.mistake-card {
+  width: 100%;
   height: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text-primary);
   padding: 14px 16px;
   border-radius: var(--radius-md);
   background: var(--bg-subsurface);
@@ -3931,20 +4026,31 @@ h2.panel-title {
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-.deep-incident-card:hover {
+.deep-incident-card:hover,
+.mistake-card:hover {
   border-color: var(--border-strong);
   background: var(--bg-hover);
 }
 
-.deep-incident-card.severity-high {
+.deep-incident-card:focus-visible,
+.mistake-card:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-color: var(--accent-primary);
+}
+
+.deep-incident-card.severity-high,
+.mistake-card.severity-high {
   border-color: var(--border-crimson);
 }
 
-.deep-incident-card.severity-medium {
+.deep-incident-card.severity-medium,
+.mistake-card.severity-medium {
   border-color: var(--accent-amber-border);
 }
 
 .deep-inc-main {
+  width: 100%;
   flex: 1;
   display: flex;
   align-items: flex-start;
@@ -3986,7 +4092,10 @@ h2.panel-title {
 }
 
 .btn-teleport:hover,
-.deep-incident-card:hover .btn-teleport {
+.deep-incident-card:hover .btn-teleport,
+.deep-incident-card:focus-visible .btn-teleport,
+.mistake-card:hover .btn-teleport,
+.mistake-card:focus-visible .btn-teleport {
   background: var(--accent-primary-btn);
   border-color: var(--accent-primary-btn);
   color: var(--accent-primary-ink);
@@ -4296,9 +4405,11 @@ h2.panel-title {
   color: var(--accent-red-text);
 }
 
-.eval-status-badge.tone-muted {
+.eval-status-badge.tone-muted,
+.eval-status-badge.tone-neutral {
   background: var(--bg-elevated);
-  color: var(--text-muted);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }
 
 .eval-big-score {
@@ -5253,7 +5364,7 @@ h2.panel-title {
 }
 
 .progress-fill.skill-fill-neutral {
-  background: var(--accent-amber);
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .progress-fill.skill-fill-danger {
@@ -7751,4 +7862,214 @@ a:focus-visible {
 
 .utility-kpi-grid-tight {
   margin-bottom: 0;
+}
+
+/* ==========================================================================
+   Wave 3: App Flow, Mistakes Playlist, AnalysisForm Mismatch, Shared Helpers
+   ========================================================================== */
+
+.players-mismatch-warning {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-left: 2px solid #ffffff;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.players-mismatch-warning code {
+  font-family: var(--font-mono);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: #ffffff;
+}
+
+.sb-switch-error {
+  margin: 0;
+}
+
+/* Mistake Playlist Navigation beside "← Назад до моїх помилок" in RadarMap header */
+.mistake-return-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.mistake-playlist-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px 2px 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  max-width: 360px;
+  min-width: 0;
+}
+
+.mpn-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.96rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.mpn-btn:hover:not(:disabled) {
+  background: var(--accent-primary-btn);
+  border-color: var(--accent-primary-btn);
+  color: var(--accent-primary-ink);
+}
+
+.mpn-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.mpn-counter {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mpn-title {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* Shared Wave 3 Helper Classes for ProgressPage (#40(f), #45) */
+.trend-chart-tooltip.flip-bottom {
+  top: auto;
+  bottom: 34px;
+}
+
+.map-stat-card.is-clickable {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.map-stat-card.is-clickable:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.map-stat-card.is-clickable:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.map-stat-card.is-selected {
+  border-color: #ffffff;
+  box-shadow: inset 0 0 0 0.5px #ffffff;
+  background: var(--bg-elevated);
+}
+
+.progress-player-select {
+  height: 32px;
+  padding: 0 30px 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--bg-subsurface);
+  color: var(--text-primary);
+  font-size: 0.77rem;
+  font-weight: 500;
+  max-width: 220px;
+}
+
+.progress-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.progress-filter-chip:hover {
+  background: var(--accent-primary-btn);
+  border-color: var(--accent-primary-btn);
+  color: var(--accent-primary-ink);
+}
+
+/* Shared Wave 3 Helper Classes for TacticBoard (#38(e), #44) */
+.tactic-hotkey-hint {
+  margin: 4px 0 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.strat-save-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.btn-save-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subsurface);
+  color: var(--text-secondary);
+  font-size: 0.77rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.btn-save-copy:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-save-copy:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

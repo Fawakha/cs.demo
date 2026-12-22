@@ -1574,6 +1574,8 @@ export default function RadarMap({
   onPinGrenade = null,
   showBackToMistakes = false,
   onBackToMistakes = null,
+  mistakeQueue = null,
+  onNavigateMistake = null,
 }) {
   const radarPanelRef = useRef(null);
   const canvasRef = useRef(null);
@@ -3778,13 +3780,54 @@ export default function RadarMap({
               {mapConfig ? `${mapConfig.label} (${mapKey})` : mapName || 'Unknown'}
             </span>
             {showBackToMistakes && onBackToMistakes && (
-              <button
-                type="button"
-                className="btn-back-mistakes"
-                onClick={onBackToMistakes}
-              >
-                ← Назад до моїх помилок
-              </button>
+              <div className="mistake-return-group">
+                <button
+                  type="button"
+                  className="btn-back-mistakes"
+                  onClick={onBackToMistakes}
+                >
+                  ← Назад до моїх помилок
+                </button>
+                {mistakeQueue && mistakeQueue.items?.length > 0 && (
+                  <div
+                    className="mistake-playlist-nav"
+                    role="group"
+                    aria-label="Навігація по списку помилок"
+                  >
+                    <button
+                      type="button"
+                      className="mpn-btn"
+                      onClick={() => onNavigateMistake?.(-1)}
+                      disabled={mistakeQueue.index <= 0}
+                      aria-label="Попередня помилка"
+                      title="Попередня помилка"
+                    >
+                      ‹
+                    </button>
+                    <span className="mpn-counter mono tabular">
+                      {mistakeQueue.index + 1}/{mistakeQueue.items.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="mpn-btn"
+                      onClick={() => onNavigateMistake?.(1)}
+                      disabled={mistakeQueue.index >= mistakeQueue.items.length - 1}
+                      aria-label="Наступна помилка"
+                      title="Наступна помилка"
+                    >
+                      ›
+                    </button>
+                    {mistakeQueue.items[mistakeQueue.index]?.title && (
+                      <span
+                        className="mpn-title"
+                        title={mistakeQueue.items[mistakeQueue.index].title}
+                      >
+                        {mistakeQueue.items[mistakeQueue.index].title}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
           <p className="panel-subtitle">
@@ -5037,6 +5080,17 @@ export default function RadarMap({
                           onMouseLeave={() => setSidebarHoveredCluster(null)}
                           onFocus={() => setSidebarHoveredCluster(c)}
                           onBlur={() => setSidebarHoveredCluster(null)}
+                          onClick={() => {
+                            if (c.rounds?.length > 0 && hasReplayData) {
+                              onSelectRound?.(c.rounds[0]);
+                              setViewMode('replay');
+                            }
+                          }}
+                          title={
+                            c.rounds?.length > 0 && hasReplayData
+                              ? `Відкрити R${c.rounds[0]} у 2D-реплеї`
+                              : undefined
+                          }
                         >
                           <div className="hotspot-top">
                             <span className="hotspot-rank mono">#{idx + 1}</span>

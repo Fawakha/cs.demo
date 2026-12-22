@@ -17,12 +17,15 @@ import ProgressPage from './components/ProgressPage.jsx';
 export default function App() {
   const radarSectionRef = useRef(null);
   const jumpScrollTimerRef = useRef(null);
+  const switchAbortRef = useRef(null);
+  const mistakesScrollYRef = useRef(0);
 
   useEffect(() => {
     return () => {
       if (jumpScrollTimerRef.current) {
         clearTimeout(jumpScrollTimerRef.current);
       }
+      switchAbortRef.current?.abort();
     };
   }, []);
 
@@ -30,10 +33,15 @@ export default function App() {
   const [analysis, setAnalysis] = useState(null);
   const [activePage, setActivePage] = useState('overview'); // 'overview' | 'mistakes'
   const [jumpedFromMistakes, setJumpedFromMistakes] = useState(false);
+  const [mistakesSubTab, setMistakesSubTab] = useState('mistakes');
+  const [mistakesFilter, setMistakesFilter] = useState('all');
+  const [mistakeQueue, setMistakeQueue] = useState(null); // { items, index } | null
 
   const [isMockMode, setIsMockMode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [switchingSteamId, setSwitchingSteamId] = useState(null);
+  const [switchError, setSwitchError] = useState('');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [error, setError] = useState('');
@@ -56,6 +64,10 @@ export default function App() {
   };
 
   const handleAnalyze = async ({ demoFile, steamId }) => {
+    switchAbortRef.current?.abort();
+    switchAbortRef.current = null;
+    setSwitchingSteamId(null);
+    setSwitchError('');
     setIsLoading(true);
     setError('');
     setUploadProgress({
@@ -71,9 +83,17 @@ export default function App() {
         steamId,
         onProgress: (progress) => setUploadProgress(progress),
       });
+      if (!result || typeof result !== 'object') {
+        throw new Error('Сервер повернув порожній або некоректний результат аналізу.');
+      }
       setAnalysis(result);
+      setDrawerOpen(false);
       setActivePage('overview');
       setJumpedFromMistakes(false);
+      setMistakesSubTab('mistakes');
+      setMistakesFilter('all');
+      mistakesScrollYRef.current = 0;
+      setMistakeQueue(null);
       handleSelectRound(pickDefaultRound(result));
       setJumpRequest(null);
       setIsMockMode(false);
@@ -90,14 +110,32 @@ export default function App() {
   };
 
   const handleSwitchPlayer = async (targetSteamId) => {
-    if (!analysis || !targetSteamId || targetSteamId === analysis.steamId || switchingSteamId) {
+    if (
+      !analysis ||
+      !targetSteamId ||
+      targetSteamId === analysis.steamId ||
+      isLoading ||
+      switchingSteamId === targetSteamId
+    ) {
       return;
     }
 
+    switchAbortRef.current?.abort();
+    switchAbortRef.current = null;
+    setSwitchError('');
+
     if (isMockMode) {
       const switched = buildMockAnalysisForPlayer(targetSteamId);
+      if (!switched || typeof switched !== 'object') {
+        setSwitchError('Не вдалося перемкнути гравця у демо-режимі.');
+        return;
+      }
       setAnalysis(switched);
       setJumpedFromMistakes(false);
+      setMistakesSubTab('mistakes');
+      setMistakesFilter('all');
+      mistakesScrollYRef.current = 0;
+      setMistakeQueue(null);
       setJumpRequest(null);
       setHoveredGrenadeId(null);
       setPinnedGrenadeId(null);
@@ -106,19 +144,30 @@ export default function App() {
     }
 
     if (!analysis.sessionId) {
-      setError('Кеш сесії відсутній — завантажте демку ще раз, щоб перемикати гравців.');
+      setSwitchError('Кеш сесії відсутній — завантажте демку ще раз, щоб перемикати гравців.');
       return;
     }
 
+    const controller = new AbortController();
+    switchAbortRef.current = controller;
     setSwitchingSteamId(targetSteamId);
     setError('');
     try {
       const next = await switchDemoPlayer({
         sessionId: analysis.sessionId,
         steamId: targetSteamId,
+        signal: controller.signal,
       });
+      if (!next || typeof next !== 'object') {
+        throw new Error('Сервер повернув порожній або некоректний результат перемикання гравця.');
+      }
+      if (switchAbortRef.current !== controller) return;
       setAnalysis(next);
       setJumpedFromMistakes(false);
+      setMistakesSubTab('mistakes');
+      setMistakesFilter('all');
+      mistakesScrollYRef.current = 0;
+      setMistakeQueue(null);
       setJumpRequest(null);
       setHoveredGrenadeId(null);
       setPinnedGrenadeId(null);
@@ -130,19 +179,34 @@ export default function App() {
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setError(
+      if (err?.name === 'AbortError') {
+        return;
+      }
+      setSwitchError(
         err?.message || 'Не вдалося перемкнути розбір на обраного гравця.'
       );
     } finally {
-      setSwitchingSteamId(null);
+      if (switchAbortRef.current === controller) {
+        switchAbortRef.current = null;
+        setSwitchingSteamId(null);
+      }
     }
   };
 
   const handleLoadMock = () => {
+    switchAbortRef.current?.abort();
+    switchAbortRef.current = null;
+    setSwitchingSteamId(null);
+    setSwitchError('');
     setError('');
     setAnalysis(MOCK_DEMO_ANALYSIS);
+    setDrawerOpen(false);
     setActivePage('overview');
     setJumpedFromMistakes(false);
+    setMistakesSubTab('mistakes');
+    setMistakesFilter('all');
+    mistakesScrollYRef.current = 0;
+    setMistakeQueue(null);
     handleSelectRound(pickDefaultRound(MOCK_DEMO_ANALYSIS));
     setJumpRequest(null);
     setIsMockMode(true);
@@ -170,10 +234,17 @@ export default function App() {
     radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const jumpToRadarMoment = (roundNumber, timeSeconds, fromMistakesPage) => {
+  const jumpToRadarMoment = (roundNumber, timeSeconds, fromMistakesPage, options = {}) => {
     const replays = analysis?.roundReplays || [];
     const exactMatch = replays.find((r) => r.roundNumber === roundNumber);
     const targetRound = exactMatch?.roundNumber ?? pickDefaultRound(analysis);
+
+    if (fromMistakesPage && !options.skipScrollSave) {
+      mistakesScrollYRef.current = window.scrollY;
+    }
+    if (!fromMistakesPage) {
+      setMistakeQueue(null);
+    }
 
     setSelectedRound(targetRound);
     setHoveredGrenadeId(null);
@@ -196,6 +267,39 @@ export default function App() {
       radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       jumpScrollTimerRef.current = null;
     }, 60);
+  };
+
+  const handleInspectMistake = (roundNumber, timeSeconds, queueItems = null, clickedIndex = 0) => {
+    if (Array.isArray(queueItems) && queueItems.length > 0) {
+      const clampedIdx = Math.max(0, Math.min(clickedIndex ?? 0, queueItems.length - 1));
+      setMistakeQueue({ items: queueItems, index: clampedIdx });
+    } else {
+      setMistakeQueue(null);
+    }
+    jumpToRadarMoment(roundNumber, timeSeconds, true);
+  };
+
+  const handleNavigateMistakeQueue = (delta) => {
+    if (!mistakeQueue || !Array.isArray(mistakeQueue.items) || mistakeQueue.items.length === 0) {
+      return;
+    }
+    const nextIdx = mistakeQueue.index + delta;
+    if (nextIdx < 0 || nextIdx >= mistakeQueue.items.length) return;
+    const item = mistakeQueue.items[nextIdx];
+    if (!item) return;
+    setMistakeQueue({ items: mistakeQueue.items, index: nextIdx });
+    jumpToRadarMoment(item.roundNumber, item.timeSeconds, true, { skipScrollSave: true });
+  };
+
+  const handleBackToMistakes = () => {
+    const savedY = mistakesScrollYRef.current || 0;
+    setActivePage('mistakes');
+    setJumpedFromMistakes(false);
+    setJumpRequest(null);
+    setMistakeQueue(null);
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'instant' });
+    });
   };
 
   const activeHighlightedGrenadeId = hoveredGrenadeId || pinnedGrenadeId;
@@ -267,11 +371,19 @@ export default function App() {
           <>
             {analysis ? (
               <details
-                key={`${analysis.filePath || 'mock'}-${analysis.steamId || ''}`}
+                key={analysis.filePath || 'mock'}
                 className="analysis-drawer"
-                open={isLoading}
+                open={drawerOpen || isLoading}
               >
-                <summary className="analysis-drawer-bar">
+                <summary
+                  className="analysis-drawer-bar"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (!isLoading) {
+                      setDrawerOpen((prev) => !prev);
+                    }
+                  }}
+                >
                   <div className="analysis-drawer-meta">
                     <span className="analysis-drawer-file mono" title={analysis.filePath}>
                       {(analysis.filePath || 'demo.dem').split(/[\\/]/).pop()}
@@ -283,14 +395,17 @@ export default function App() {
                     {isMockMode && <span className="pill pill-amber mono">MOCK</span>}
                   </div>
                   <span className="analysis-drawer-trigger">
-                    Завантажити іншу демку <span aria-hidden="true">▾</span>
+                    Завантажити іншу демку{' '}
+                    <span className="analysis-drawer-chevron" aria-hidden="true">
+                      ▾
+                    </span>
                   </span>
                 </summary>
                 <div className="analysis-drawer-body">
                   <AnalysisForm
                     onAnalyze={handleAnalyze}
                     onLoadMock={handleLoadMock}
-                    isLoading={isLoading}
+                    isLoading={isLoading || Boolean(switchingSteamId)}
                     uploadProgress={uploadProgress}
                     isMockMode={isMockMode}
                     activeSteamId={analysis?.steamId || ''}
@@ -303,7 +418,7 @@ export default function App() {
               <AnalysisForm
                 onAnalyze={handleAnalyze}
                 onLoadMock={handleLoadMock}
-                isLoading={isLoading}
+                isLoading={isLoading || Boolean(switchingSteamId)}
                 uploadProgress={uploadProgress}
                 isMockMode={isMockMode}
                 activeSteamId={analysis?.steamId || ''}
@@ -408,12 +523,9 @@ export default function App() {
                       setPinnedGrenadeId(null);
                     }}
                     showBackToMistakes={jumpedFromMistakes}
-                    onBackToMistakes={() => {
-                      setActivePage('mistakes');
-                      setJumpedFromMistakes(false);
-                      setJumpRequest(null);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
+                    onBackToMistakes={handleBackToMistakes}
+                    mistakeQueue={jumpedFromMistakes ? mistakeQueue : null}
+                    onNavigateMistake={handleNavigateMistakeQueue}
                   />
 
                   <UtilityPanel
@@ -432,6 +544,7 @@ export default function App() {
                   teamScore={analysis.teamScore}
                   opponentScore={analysis.opponentScore}
                   switchingSteamId={switchingSteamId}
+                  switchError={switchError}
                   onSwitchPlayer={handleSwitchPlayer}
                   canSwitch={isMockMode || Boolean(analysis.sessionId)}
                 />
@@ -483,13 +596,20 @@ export default function App() {
                   </section>
                 </div>
 
-                <RoundsTimeline rounds={analysis.rounds} />
+                <RoundsTimeline
+                  rounds={analysis.rounds}
+                  onInspectMoment={(roundNum, sec) => jumpToRadarMoment(roundNum, sec, false)}
+                />
               </>
             ) : (
               <PersonalMistakesPage
                 personalAnalysis={analysis.personalAnalysis}
                 advancedAnalytics={analysis.advancedAnalytics}
-                onInspectMistake={(r, t) => jumpToRadarMoment(r, t, true)}
+                subTab={mistakesSubTab}
+                onSubTabChange={setMistakesSubTab}
+                activeFilter={mistakesFilter}
+                onFilterChange={setMistakesFilter}
+                onInspectMistake={handleInspectMistake}
               />
             )}
           </div>
