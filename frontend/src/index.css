@@ -7457,7 +7457,8 @@ a:focus-visible {
 .lh-weapons {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 4px;
   min-width: 0;
 }

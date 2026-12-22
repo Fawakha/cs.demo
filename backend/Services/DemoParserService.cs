@@ -961,6 +961,9 @@ public sealed class DemoParserService
             }
         }
 
+        CCSWeaponBase? ResolveActiveWeapon(CCSPlayerPawn pawn) =>
+            pawn.ActiveWeapon ?? (pawn.WeaponServices?.ActiveWeaponHandle.Get(demo) as CCSWeaponBase);
+
         void CaptureReplaySnapshot(RoundAccumulator round, bool force = false)
         {
             if (round.Finalized || demo.GameRules.WarmupPeriod || IsMatchPaused())
@@ -1057,7 +1060,7 @@ public sealed class DemoParserService
                     }
                 }
 
-                var (activeShortWeapon, activeItemCat) = ClassifyWeaponItem(pawn.ActiveWeapon);
+                var (activeShortWeapon, activeItemCat) = ClassifyWeaponItem(ResolveActiveWeapon(pawn));
 
                 players.Add(new ReplayPlayerState
                 {
@@ -1491,7 +1494,7 @@ public sealed class DemoParserService
                 var primary = string.Empty;
                 var secondary = string.Empty;
                 var activeWeapon = string.Empty;
-                var activeCat = "knife";
+                var activeCat = string.Empty;
                 var gSmoke = 0;
                 var gFlash = 0;
                 var gHe = 0;
@@ -1506,7 +1509,7 @@ public sealed class DemoParserService
                     hasKit = controller.CSTeamNum == CSTeamNumber.CounterTerrorist
                         && (pawn.ItemServices?.HasDefuser ?? false);
 
-                    (activeWeapon, activeCat) = ClassifyWeaponItem(pawn.ActiveWeapon);
+                    (activeWeapon, activeCat) = ClassifyWeaponItem(ResolveActiveWeapon(pawn));
 
                     if (!bombPlanted && controller.CSTeamNum == CSTeamNumber.Terrorist && c4CarrierSteamId == sid)
                     {
@@ -1616,7 +1619,7 @@ public sealed class DemoParserService
                     PrimaryWeapon = string.Empty,
                     SecondaryWeapon = string.Empty,
                     ActiveWeapon = string.Empty,
-                    ActiveItemCategory = "knife",
+                    ActiveItemCategory = string.Empty,
                     Grenades = new PlayerGrenadeInventory(),
                 });
             }
@@ -6076,7 +6079,7 @@ public sealed class DemoParserService
     {
         if (weapon is null)
         {
-            return (string.Empty, "knife");
+            return (string.Empty, string.Empty);
         }
 
         if (weapon is CC4)
@@ -6084,10 +6087,22 @@ public sealed class DemoParserService
             return ("C4", "c4");
         }
 
+        // Source 2 EconItem disambiguation for weapons that may share a base ServerClass
+        var defIndex = weapon.EconItem?.ItemDefinitionIndex ?? 0;
+        switch (defIndex)
+        {
+            case 60: return ("M4A1-S", "primary");
+            case 61: return ("USP-S", "secondary");
+            case 63: return ("CZ75", "secondary");
+            case 64: return ("R8", "secondary");
+            case 23: return ("MP5-SD", "primary");
+            case 31: return ("Zeus", "taser");
+        }
+
         var className = weapon.ServerClass.Name;
         if (string.IsNullOrWhiteSpace(className))
         {
-            return (string.Empty, "knife");
+            return (string.Empty, string.Empty);
         }
 
         if (className.Contains("C4", StringComparison.OrdinalIgnoreCase))

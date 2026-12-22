@@ -190,208 +190,108 @@ function getGrenadeTimings(g) {
   return { throwT, det, endT };
 }
 
+function normalizeWeaponKey(name) {
+  if (!name) return '';
+  const compact = String(name)
+    .trim()
+    .toLowerCase()
+    .replace(/^weapon_/, '')
+    .replace(/[\s_-]+/g, '');
+  const aliases = {
+    deserteagle: 'deagle',
+    galilar: 'galil',
+    m4a1silencer: 'm4a1s',
+    uspsilencer: 'usps',
+    hkp2000: 'p2000',
+    cz75auto: 'cz75',
+    cz75a: 'cz75',
+    dualberettas: 'dualies',
+    elite: 'dualies',
+    r8revolver: 'r8',
+    revolver: 'r8',
+    sg556: 'sg553',
+    zeusx27: 'zeus',
+    taser: 'zeus',
+    flashbang: 'flash',
+    hegrenade: 'he',
+    smokegrenade: 'smoke',
+    molotovgrenade: 'molotov',
+    incendiarygrenade: 'incendiary',
+    incgrenade: 'incendiary',
+    decoygrenade: 'decoy',
+    bayonet: 'knife',
+    ніж: 'knife',
+  };
+  if (aliases[compact]) return aliases[compact];
+  if (compact.includes('knife') || compact.includes('bayonet')) return 'knife';
+  return compact;
+}
+
 function inferItemCategory(weaponName) {
-  if (!weaponName) return 'knife';
-  const w = weaponName.toLowerCase();
-  if (w === 'c4') return 'c4';
-  if (w.includes('zeus') || w.includes('taser')) return 'taser';
-  if (w.includes('knife') || w.includes('bayonet') || w === 'ніж') return 'knife';
+  const key = normalizeWeaponKey(weaponName);
+  if (!key) return '';
+  if (key === 'c4') return 'c4';
+  if (key === 'zeus') return 'taser';
+  if (key === 'knife') return 'knife';
   if (
-    w === 'smoke' ||
-    w === 'flash' ||
-    w === 'flashbang' ||
-    w === 'he' ||
-    w === 'he grenade' ||
-    w === 'molotov' ||
-    w === 'incendiary' ||
-    w === 'decoy'
+    key === 'smoke' ||
+    key === 'flash' ||
+    key === 'he' ||
+    key === 'molotov' ||
+    key === 'incendiary' ||
+    key === 'decoy'
   ) {
     return 'grenade';
   }
   if (
-    w.includes('usp') ||
-    w.includes('glock') ||
-    w.includes('p2000') ||
-    w.includes('deagle') ||
-    w.includes('desert eagle') ||
-    w.includes('p250') ||
-    w.includes('five-seven') ||
-    w.includes('tec-9') ||
-    w.includes('cz75') ||
-    w.includes('dual') ||
-    w.includes('revolver') ||
-    w === 'r8'
+    key === 'usps' ||
+    key === 'glock18' ||
+    key === 'glock' ||
+    key === 'p2000' ||
+    key === 'deagle' ||
+    key === 'p250' ||
+    key === 'fiveseven' ||
+    key === 'tec9' ||
+    key === 'cz75' ||
+    key === 'dualies' ||
+    key === 'r8'
   ) {
     return 'secondary';
   }
   return 'primary';
 }
 
-function isSniperWeaponName(weaponName) {
-  if (!weaponName) return false;
-  const w = weaponName.toLowerCase();
-  return w === 'awp' || w === 'ssg 08' || w === 'scar-20' || w === 'g3sg1';
-}
+function getNearestReplayFramePlayers(frames, timeSeconds) {
+  const bySteamId = new Map();
+  if (!frames || frames.length === 0) return bySteamId;
 
-function getActiveGrenadeDotColor(weaponName) {
-  const w = (weaponName || '').toLowerCase();
-  if (w.includes('smoke')) return '#D4D8E0';
-  if (w.includes('flash')) return '#FEF08A';
-  if (w.includes('molotov') || w.includes('incendiary')) return '#FB923C';
-  if (w === 'he' || w.includes('he ')) return '#EF4444';
-  return '#94A3B8';
-}
-
-function drawPlayerActiveItem(ctx, pt, r, canvasAngle, itemCat, itemName) {
-  const fx = Math.cos(canvasAngle);
-  const fy = Math.sin(canvasAngle);
-  const px = -fy;
-  const py = fx;
-
-  if (itemCat === 'c4') {
-    const cx = pt.x + fx * (r + 9);
-    const cy = pt.y + fy * (r + 9);
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(cx - 9.5, cy - 6, 19, 12, 3);
-    ctx.fillStyle = '#FACC15';
-    ctx.fill();
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.stroke();
-
-    ctx.fillStyle = '#000000';
-    ctx.font = '800 8.5px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('C4', cx, cy + 0.4);
-    ctx.restore();
-    return;
+  const firstTime = frames[0].timeSeconds ?? 0;
+  let frame;
+  if (timeSeconds <= firstTime) {
+    frame = frames[0];
+  } else if (timeSeconds >= (frames[frames.length - 1].timeSeconds ?? 0)) {
+    frame = frames[frames.length - 1];
+  } else {
+    // Upper-bound binary search: returns the LATEST ReplayFrame with timeSeconds <= target
+    let lo = 0;
+    let hi = frames.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((frames[mid].timeSeconds ?? 0) <= timeSeconds) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    frame = frames[Math.max(0, lo - 1)];
   }
 
-  if (itemCat === 'taser') {
-    // Crisp minimalist Zeus x27 bolt prong along facing direction
-    const sDist = r + 1.5;
-    const mDist = r + 5.2;
-    const eDist = r + 9.2;
-    const sx = pt.x + fx * sDist;
-    const sy = pt.y + fy * sDist;
-    const m1x = pt.x + fx * mDist - px * 2.4;
-    const m1y = pt.y + fy * mDist - py * 2.4;
-    const m2x = pt.x + fx * (mDist + 0.6) + px * 2.2;
-    const m2y = pt.y + fy * (mDist + 0.6) + py * 2.2;
-    const ex = pt.x + fx * eDist;
-    const ey = pt.y + fy * eDist;
-
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(m1x, m1y);
-    ctx.lineTo(m2x, m2y);
-    ctx.lineTo(ex, ey);
-    ctx.strokeStyle = '#050505';
-    ctx.lineWidth = 4.0;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(ex, ey, 1.7, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.restore();
-    return;
+  for (const p of frame?.players || []) {
+    if (p?.steamId) {
+      bySteamId.set(p.steamId, p);
+    }
   }
-
-  if (itemCat === 'grenade') {
-    const gx = pt.x + fx * (r + 6.5);
-    const gy = pt.y + fy * (r + 6.5);
-    const col = getActiveGrenadeDotColor(itemName);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(gx, gy, 5.6, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(gx, gy, 3.8, 0, Math.PI * 2);
-    ctx.fillStyle = col;
-    ctx.fill();
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = '#050505';
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  if (itemCat === 'knife') {
-    // Minimalist silvery-white diagonal blade slash in front of player
-    const baseDist = r + 3.2;
-    const bx = pt.x + fx * baseDist - px * 3.2;
-    const by = pt.y + fy * baseDist - py * 3.2;
-    const tx = pt.x + fx * (baseDist + 6.8) + px * 4.4;
-    const ty = pt.y + fy * (baseDist + 6.8) + py * 4.4;
-    const mx = pt.x + fx * (baseDist + 4.4) - px * 0.4;
-    const my = pt.y + fy * (baseDist + 4.4) - py * 0.4;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.quadraticCurveTo(mx, my, tx, ty);
-    ctx.strokeStyle = '#050505';
-    ctx.lineWidth = 3.8;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.quadraticCurveTo(mx, my, tx, ty);
-    ctx.strokeStyle = '#F8FAFC';
-    ctx.lineWidth = 2.0;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  // Primary rifle/sniper or Secondary pistol barrel along facing direction
-  const isSniper = itemCat === 'primary' && isSniperWeaponName(itemName);
-  const barrelLen = itemCat === 'secondary' ? r + 5.6 : isSniper ? r + 13.0 : r + 9.0;
-  const startDist = r - 1.5;
-  const sx = pt.x + fx * startDist;
-  const sy = pt.y + fy * startDist;
-  const ex = pt.x + fx * barrelLen;
-  const ey = pt.y + fy * barrelLen;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(ex, ey);
-  ctx.strokeStyle = '#050505';
-  ctx.lineWidth = itemCat === 'secondary' ? 3.5 : 4.2;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(ex, ey);
-  ctx.strokeStyle = itemCat === 'secondary' ? '#D4D4D8' : '#FFFFFF';
-  ctx.lineWidth = itemCat === 'secondary' ? 1.8 : 2.2;
-  ctx.stroke();
-
-  if (isSniper) {
-    // Subtle scope-tip marker on snipers
-    ctx.beginPath();
-    ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-  }
-  ctx.restore();
+  return bySteamId;
 }
 
 function buildLoadoutIndex(roundReplay) {
@@ -706,7 +606,7 @@ function resolvePlayerLabelLayout(ctx, items, proximityRadiusLogical, widthCache
     }
     const pillW = textW + 12;
     const pillH = 18;
-    const baseY = item.pt.y + item.r + (item.facingDown ? 17 : 15);
+    const baseY = item.pt.y + item.r + 14;
     return {
       item,
       label,
@@ -1085,7 +985,7 @@ function computeLiveBombHud(roundReplay, timeSeconds, mapKey) {
   };
 }
 
-function computeLiveTeamLoadout(roundReplay, loadoutIndex, fallbackRoster, framePlayers, timeSeconds, bombHud) {
+function computeLiveTeamLoadout(roundReplay, loadoutIndex, fallbackRoster, timeSeconds, bombHud) {
   const ct = [];
   const t = [];
   const bySteamId = new Map();
@@ -1098,30 +998,41 @@ function computeLiveTeamLoadout(roundReplay, loadoutIndex, fallbackRoster, frame
     return { ct, t, bySteamId, ctTotalMoney, tTotalMoney, ctAlive, tAlive, hasMoneyData: false };
   }
 
-  const liveMap = new Map();
-  for (const p of framePlayers || []) {
-    liveMap.set(p.steamId, p);
-  }
+  // Binary search (<= timeSeconds) directly on ReplayFrame[] for live activeWeapon & activeItemCategory
+  const nearestFrameMap = getNearestReplayFramePlayers(roundReplay.frames, timeSeconds);
 
   if (loadoutIndex.hasKeyframes) {
     for (const sid of loadoutIndex.order) {
       const kf = sampleLoadoutKeyframeAtTime(loadoutIndex.bySteamId.get(sid), timeSeconds);
       if (!kf) continue;
 
-      const live = liveMap.get(sid);
+      const framePlayer = nearestFrameMap.get(sid);
       const isAlive = Boolean(kf.isAlive);
       const hasC4 = Boolean(isAlive && kf.hasC4 && !bombHud);
 
-      // Merge fresh 0.25s activeWeapon / activeItemCategory from ReplayFrame.Players
-      // (Wave 1 #9 excluded weapon switching from LoadoutFrames change-signature to prevent bloat)
-      let activeWeapon = isAlive ? (live?.activeWeapon || kf.activeWeapon || '') : '';
-      let activeItemCategory = isAlive
-        ? (live?.activeItemCategory || kf.activeItemCategory || inferItemCategory(activeWeapon))
-        : 'knife';
+      // Take activeWeapon & activeItemCategory atomically from nearest ReplayFrame (<= timeSeconds),
+      // falling back to LoadoutFrames only if ReplayFrame has no activeWeapon
+      let activeWeapon = '';
+      let activeItemCategory = '';
+      if (isAlive) {
+        if (framePlayer?.activeWeapon) {
+          activeWeapon = framePlayer.activeWeapon;
+          activeItemCategory =
+            framePlayer.activeItemCategory || inferItemCategory(framePlayer.activeWeapon);
+        } else if (framePlayer?.activeItemCategory) {
+          activeWeapon = framePlayer.activeWeapon || '';
+          activeItemCategory = framePlayer.activeItemCategory;
+        } else if (kf.activeWeapon) {
+          activeWeapon = kf.activeWeapon;
+          activeItemCategory = kf.activeItemCategory || inferItemCategory(kf.activeWeapon);
+        } else {
+          activeItemCategory = kf.activeItemCategory || '';
+        }
 
-      if (bombHud && activeItemCategory === 'c4') {
-        activeWeapon = kf.primaryWeapon || kf.secondaryWeapon || 'Knife';
-        activeItemCategory = inferItemCategory(activeWeapon);
+        if (bombHud && activeItemCategory === 'c4') {
+          activeWeapon = kf.primaryWeapon || kf.secondaryWeapon || 'Knife';
+          activeItemCategory = inferItemCategory(activeWeapon);
+        }
       }
 
       const merged = {
@@ -1146,13 +1057,16 @@ function computeLiveTeamLoadout(roundReplay, loadoutIndex, fallbackRoster, frame
     return { ct, t, bySteamId, ctTotalMoney, tTotalMoney, ctAlive, tAlive, hasMoneyData: true };
   }
 
-  // Legacy fallback synthesized from livePlayers + round frames
+  // Legacy fallback synthesized from nearest ReplayFrame + fallbackRoster
   for (const base of fallbackRoster) {
-    const live = liveMap.get(base.steamId);
-    let activeWeapon = live?.activeWeapon || '';
-    let activeCat = live?.activeItemCategory || inferItemCategory(activeWeapon);
-    const hasC4 = Boolean(live?.hasBomb && !bombHud);
-    if (bombHud && activeCat === 'c4') {
+    const live = nearestFrameMap.get(base.steamId);
+    const isAlive = Boolean(live);
+    let activeWeapon = isAlive ? (live.activeWeapon || '') : '';
+    let activeCat = isAlive
+      ? (live.activeItemCategory || inferItemCategory(activeWeapon))
+      : '';
+    const hasC4 = Boolean(isAlive && live.hasBomb && !bombHud);
+    if (isAlive && bombHud && activeCat === 'c4') {
       activeWeapon = 'Knife';
       activeCat = 'knife';
     }
@@ -1160,15 +1074,15 @@ function computeLiveTeamLoadout(roundReplay, loadoutIndex, fallbackRoster, frame
       steamId: base.steamId,
       team: base.team,
       name: live?.name || base.name,
-      isAlive: Boolean(live),
-      health: live?.hp || 0,
+      isAlive,
+      health: isAlive ? (live.hp || 0) : 0,
       armor: 0,
       hasHelmet: false,
       hasDefuseKit: false,
       hasC4,
       money: null,
-      primaryWeapon: activeCat === 'primary' ? activeWeapon : '',
-      secondaryWeapon: activeCat === 'secondary' ? activeWeapon : '',
+      primaryWeapon: isAlive && activeCat === 'primary' ? activeWeapon : '',
+      secondaryWeapon: isAlive && activeCat === 'secondary' ? activeWeapon : '',
       activeWeapon,
       activeItemCategory: activeCat,
       grenades: { smoke: 0, flash: 0, he: 0, molotov: 0, decoy: 0 },
@@ -1767,6 +1681,7 @@ export default function RadarMap({
     setLocalHoveredGrenadeId(null);
     setLocalPinnedGrenadeId(null);
     syncScrubberDom(0, timelineMax);
+    drawReplayFrameRef.current(0);
   }, [activeRoundReplay]);
 
   // #13: Apply each jumpRequest strictly ONCE by sequence key
@@ -1789,17 +1704,24 @@ export default function RadarMap({
     drawReplayFrameRef.current(targetSec);
   }, [jumpRequest, hasReplayData, maxReplayDuration]);
 
-  // #19: 60 FPS canvas-only rAF loop + ~10 Hz throttled React HUD sync (never calls setIsPlaying inside setState!)
+  // #19: 60 FPS canvas-only rAF loop + rock-solid 100ms accumulator HUD sync (immune to clock skew)
   useEffect(() => {
     if (!isPlaying || viewMode !== 'replay' || !activeRoundReplay) return;
 
     let rafId = null;
-    let lastTs = performance.now();
-    lastUiSyncTsRef.current = lastTs;
+    let lastTs = null;
+    let uiAccumMs = 0;
     const safeMax = Math.max(maxReplayDuration, 10);
 
     const step = (ts) => {
-      const dtSec = Math.min((ts - lastTs) / 1000, 0.1);
+      if (lastTs === null) {
+        lastTs = ts;
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+
+      const rawDeltaMs = Math.max(0, ts - lastTs);
+      const dtSec = Math.min(rawDeltaMs / 1000, 0.1);
       lastTs = ts;
 
       const next = currentTimeRef.current + dtSec * speed;
@@ -1807,7 +1729,6 @@ export default function RadarMap({
         currentTimeRef.current = maxReplayDuration;
         syncScrubberDom(maxReplayDuration, safeMax);
         drawReplayFrameRef.current(maxReplayDuration);
-        lastUiSyncTsRef.current = ts;
         setUiTime(maxReplayDuration);
         setIsPlaying(false);
         return;
@@ -1817,8 +1738,9 @@ export default function RadarMap({
       syncScrubberDom(next, safeMax);
       drawReplayFrameRef.current(next);
 
-      if (ts - lastUiSyncTsRef.current >= 100) {
-        lastUiSyncTsRef.current = ts;
+      uiAccumMs += Math.min(rawDeltaMs, 250);
+      if (uiAccumMs >= 100) {
+        uiAccumMs = 0;
         setUiTime(next);
       }
 
@@ -2105,11 +2027,10 @@ export default function RadarMap({
       activeRoundReplay,
       loadoutIndex,
       fallbackRoster,
-      uiLivePlayers,
       uiTime,
       liveBombHud
     );
-  }, [viewMode, activeRoundReplay, loadoutIndex, fallbackRoster, uiLivePlayers, uiTime, liveBombHud]);
+  }, [viewMode, activeRoundReplay, loadoutIndex, fallbackRoster, uiTime, liveBombHud]);
 
   // #25: Keep .alive-counter strictly synced with Loadout HUD exact-tick death when keyframes exist
   const aliveCounts = useMemo(() => {
@@ -2222,7 +2143,6 @@ export default function RadarMap({
       activeRoundReplay,
       loadoutIndex,
       fallbackRoster,
-      framePlayers,
       timeSec,
       frameBombHud
     );
@@ -2921,15 +2841,10 @@ export default function RadarMap({
           ctx.restore();
         }
 
-        const activeName = loadoutNow?.activeWeapon || p.activeWeapon || '';
-        const activeCat =
-          loadoutNow?.activeItemCategory ||
-          p.activeItemCategory ||
-          inferItemCategory(activeName);
         const hasBomb = loadoutIndex.hasKeyframes
           ? Boolean(loadoutNow?.hasC4)
           : Boolean(p.hasBomb && !frameBombHud);
-        const showBackC4 = hasBomb && !frameBombHud && activeCat !== 'c4';
+        const showBackC4 = hasBomb && !frameBombHud;
         const effectiveHp =
           loadoutIndex.hasKeyframes && loadoutNow ? (loadoutNow.health ?? p.hp) : p.hp;
 
@@ -2945,21 +2860,18 @@ export default function RadarMap({
         ctx.strokeStyle = isTarget ? '#FFFFFF' : '#08090D';
         ctx.stroke();
 
-        // #23: HP bar drawn BEFORE active weapon/item, flipped above player when looking sharply downward
+        // Clean HP bar right below player circle (no weapon/item clutter on 2D canvas)
         const barW = 24;
         const barH = 3.5;
         const barX = pt.x - barW / 2;
-        const barY = facingDown ? pt.y - r - 11 : pt.y + r + 9;
+        const barY = pt.y + r + 7;
         const hpRatio = Math.max(0, Math.min(1, (effectiveHp || 0) / 100));
         ctx.fillStyle = 'rgba(8, 9, 13, 0.9)';
         ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
         ctx.fillStyle = hpRatio > 0.5 ? '#10B981' : hpRatio > 0.25 ? '#F59E0B' : '#FF2A44';
         ctx.fillRect(barX, barY, barW * hpRatio, barH);
 
-        // #23: Active item in hand drawn AFTER HP bar so barrel/blade/orb/Zeus/C4 is never obscured
-        drawPlayerActiveItem(ctx, pt, r, canvasAngle, activeCat, activeName);
-
-        // #23: Single-map lower-floor marker (▼) flipped to opposite horizontal side of facing direction
+        // Single-map lower-floor marker (▼) flipped to opposite horizontal side of facing direction
         if (isLowerLevel) {
           const sideSign = fx >= 0 ? -1 : 1;
           const ix = pt.x + sideSign * (r + 7);
@@ -2968,9 +2880,9 @@ export default function RadarMap({
         }
         ctx.restore();
 
-        // #23: Back-shoulder C4 flipped opposite facing direction
+        // Standard C4 carrier icon on player whenever carrying C4
         if (showBackC4) {
-          drawCarrierC4Icon(ctx, pt.x, pt.y, r, fx, facingDown);
+          drawCarrierC4Icon(ctx, pt.x, pt.y, r, fx, false);
         }
       }
 
@@ -3459,8 +3371,19 @@ export default function RadarMap({
       setUiTime(currentTimeRef.current);
       setIsPlaying(false);
     } else {
+      setUiTime(currentTimeRef.current);
       setIsPlaying(true);
     }
+  };
+
+  const handleChangeSpeed = (nextSpeed) => {
+    setUiTime(currentTimeRef.current);
+    setSpeed(nextSpeed);
+  };
+
+  const handleSelectSidebarTab = (nextTab) => {
+    setUiTime(currentTimeRef.current);
+    setSidebarTab(nextTab);
   };
 
   const handleClearHighlight = () => {
@@ -3571,6 +3494,7 @@ export default function RadarMap({
     handleTogglePlay,
     handlePrevRound,
     handleNextRound,
+    handleChangeSpeed,
     setReplayTimeImmediate,
   };
 
@@ -3644,7 +3568,7 @@ export default function RadarMap({
         const nextSpeed = PLAYBACK_SPEEDS[speedIndexMap[e.key]];
         if (nextSpeed) {
           e.preventDefault();
-          setSpeed(nextSpeed);
+          ctx.handleChangeSpeed(nextSpeed);
         }
       }
     };
@@ -4337,7 +4261,7 @@ export default function RadarMap({
                       key={s}
                       type="button"
                       className={`speed-btn display-font tabular ${speed === s ? 'active' : ''}`}
-                      onClick={() => setSpeed(s)}
+                      onClick={() => handleChangeSpeed(s)}
                     >
                       {s}x
                     </button>
@@ -4504,7 +4428,7 @@ export default function RadarMap({
                   role="tab"
                   aria-selected={sidebarTab === 'loadout'}
                   className={`sidebar-tab-btn ${sidebarTab === 'loadout' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('loadout')}
+                  onClick={() => handleSelectSidebarTab('loadout')}
                 >
                   <span>Затар</span>
                   <span className="sidebar-tab-cnt mono tabular">
@@ -4516,7 +4440,7 @@ export default function RadarMap({
                   role="tab"
                   aria-selected={sidebarTab === 'killfeed'}
                   className={`sidebar-tab-btn ${sidebarTab === 'killfeed' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('killfeed')}
+                  onClick={() => handleSelectSidebarTab('killfeed')}
                 >
                   <span>Кілфід</span>
                   <span className="sidebar-tab-cnt mono tabular">
@@ -4528,7 +4452,7 @@ export default function RadarMap({
                   role="tab"
                   aria-selected={sidebarTab === 'grenades'}
                   className={`sidebar-tab-btn ${sidebarTab === 'grenades' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('grenades')}
+                  onClick={() => handleSelectSidebarTab('grenades')}
                 >
                   <span>Гранати R{activeRoundReplay.roundNumber}</span>
                   <span className="sidebar-tab-cnt mono tabular">
@@ -4587,99 +4511,143 @@ export default function RadarMap({
                                 : hp > 25
                                   ? 'hp-mid'
                                   : 'hp-low';
-                            const activeCat =
-                              pl.activeItemCategory || inferItemCategory(pl.activeWeapon);
-                            const activeName = (pl.activeWeapon || '').toLowerCase();
-                            const primaryNorm = (pl.primaryWeapon || '').toLowerCase();
-                            const secondaryNorm = (pl.secondaryWeapon || '').toLowerCase();
-                            const primaryHeld =
-                              activeCat === 'primary' &&
-                              (!activeName || activeName === primaryNorm);
-                            const secondaryHeld =
-                              activeCat === 'secondary' &&
-                              (!activeName || activeName === secondaryNorm);
-                            const showTaserTag = pl.isAlive && activeCat === 'taser';
-                            const g = pl.grenades || {};
+                            const activeCat = pl.isAlive
+                              ? (pl.activeItemCategory || inferItemCategory(pl.activeWeapon))
+                              : '';
+                            const activeKey = pl.isAlive ? normalizeWeaponKey(pl.activeWeapon) : '';
+                            const primaryKey = normalizeWeaponKey(pl.primaryWeapon);
+                            const secondaryKey = normalizeWeaponKey(pl.secondaryWeapon);
 
+                            const primaryHeld =
+                              pl.isAlive &&
+                              Boolean(pl.primaryWeapon) &&
+                              (activeCat === 'primary'
+                                ? !activeKey || activeKey === primaryKey
+                                : Boolean(activeKey && activeKey === primaryKey));
+                            const secondaryHeld =
+                              pl.isAlive &&
+                              Boolean(pl.secondaryWeapon) &&
+                              !primaryHeld &&
+                              (activeCat === 'secondary'
+                                ? !activeKey || activeKey === secondaryKey
+                                : Boolean(activeKey && activeKey === secondaryKey));
+                            const showTaserTag =
+                              pl.isAlive && (activeCat === 'taser' || activeKey === 'zeus');
+                            const isHoldingC4 =
+                              pl.isAlive &&
+                              pl.hasC4 &&
+                              !liveBombHud &&
+                              (activeCat === 'c4' || activeKey === 'c4');
+                            const isHoldingSmoke =
+                              pl.isAlive &&
+                              (activeKey === 'smoke' ||
+                                (activeCat === 'grenade' && activeKey.includes('smoke')));
+                            const isHoldingFlash =
+                              pl.isAlive &&
+                              (activeKey === 'flash' ||
+                                (activeCat === 'grenade' && activeKey.includes('flash')));
+                            const isHoldingHe =
+                              pl.isAlive &&
+                              (activeKey === 'he' ||
+                                (activeCat === 'grenade' && activeKey.startsWith('he')));
+                            const isHoldingMolly =
+                              pl.isAlive &&
+                              (activeKey === 'molotov' ||
+                                activeKey === 'incendiary' ||
+                                (activeCat === 'grenade' &&
+                                  (activeKey.includes('molotov') ||
+                                    activeKey.includes('incendiary'))));
+                            const isHoldingDecoy =
+                              pl.isAlive &&
+                              (activeKey === 'decoy' ||
+                                (activeCat === 'grenade' && activeKey.includes('decoy')));
+                            const isHoldingAnyGrenade =
+                              isHoldingSmoke ||
+                              isHoldingFlash ||
+                              isHoldingHe ||
+                              isHoldingMolly ||
+                              isHoldingDecoy;
+
+                            const g = pl.grenades || {};
                             const nadeSlots = [];
-                            for (let i = 0; i < Math.min(g.smoke || 0, 2); i++) {
+                            const smokeCount = Math.max(
+                              Math.min(g.smoke || 0, 2),
+                              isHoldingSmoke ? 1 : 0
+                            );
+                            for (let i = 0; i < smokeCount; i++) {
                               nadeSlots.push({
                                 key: `s-${i}`,
                                 code: 'S',
                                 cls: 'nade-s',
                                 title: 'Smoke',
-                                held:
-                                  i === 0 &&
-                                  activeCat === 'grenade' &&
-                                  activeName.includes('smoke'),
+                                held: i === 0 && isHoldingSmoke,
                               });
                             }
-                            for (let i = 0; i < Math.min(g.flash || 0, 2); i++) {
+                            const flashCount = Math.max(
+                              Math.min(g.flash || 0, 2),
+                              isHoldingFlash ? 1 : 0
+                            );
+                            for (let i = 0; i < flashCount; i++) {
                               nadeSlots.push({
                                 key: `f-${i}`,
                                 code: 'F',
                                 cls: 'nade-f',
                                 title: 'Flashbang',
-                                held:
-                                  i === 0 &&
-                                  activeCat === 'grenade' &&
-                                  activeName.includes('flash'),
+                                held: i === 0 && isHoldingFlash,
                               });
                             }
-                            for (let i = 0; i < Math.min(g.he || 0, 2); i++) {
+                            const heCount = Math.max(
+                              Math.min(g.he || 0, 2),
+                              isHoldingHe ? 1 : 0
+                            );
+                            for (let i = 0; i < heCount; i++) {
                               nadeSlots.push({
                                 key: `h-${i}`,
                                 code: 'H',
                                 cls: 'nade-h',
                                 title: 'HE Grenade',
-                                held:
-                                  i === 0 &&
-                                  activeCat === 'grenade' &&
-                                  (activeName === 'he' || activeName.includes('he ')),
+                                held: i === 0 && isHoldingHe,
                               });
                             }
-                            for (let i = 0; i < Math.min(g.molotov || 0, 2); i++) {
+                            const mollyCount = Math.max(
+                              Math.min(g.molotov || 0, 2),
+                              isHoldingMolly ? 1 : 0
+                            );
+                            for (let i = 0; i < mollyCount; i++) {
                               nadeSlots.push({
                                 key: `m-${i}`,
                                 code: 'M',
                                 cls: 'nade-m',
                                 title: group.side === 'CT' ? 'Incendiary' : 'Molotov',
-                                held:
-                                  i === 0 &&
-                                  activeCat === 'grenade' &&
-                                  (activeName.includes('molotov') ||
-                                    activeName.includes('incendiary')),
+                                held: i === 0 && isHoldingMolly,
                               });
                             }
-                            const decoyCount = Math.min(g.decoy || 0, 2);
-                            if (decoyCount > 0) {
-                              for (let i = 0; i < decoyCount; i++) {
-                                nadeSlots.push({
-                                  key: `d-${i}`,
-                                  code: 'D',
-                                  cls: 'nade-d',
-                                  title: 'Decoy',
-                                  held:
-                                    i === 0 &&
-                                    activeCat === 'grenade' &&
-                                    activeName.includes('decoy'),
-                                });
-                              }
-                            } else if (activeCat === 'grenade' && activeName.includes('decoy')) {
+                            const decoyCount = Math.max(
+                              Math.min(g.decoy || 0, 2),
+                              isHoldingDecoy ? 1 : 0
+                            );
+                            for (let i = 0; i < decoyCount; i++) {
                               nadeSlots.push({
-                                key: 'd-0',
+                                key: `d-${i}`,
                                 code: 'D',
                                 cls: 'nade-d',
                                 title: 'Decoy',
-                                held: true,
+                                held: i === 0 && isHoldingDecoy,
                               });
                             }
 
+                            const knifeHeld =
+                              pl.isAlive &&
+                              !primaryHeld &&
+                              !secondaryHeld &&
+                              !showTaserTag &&
+                              !isHoldingC4 &&
+                              !isHoldingAnyGrenade &&
+                              (activeCat === 'knife' || activeKey === 'knife');
                             const showKnifeTag =
                               pl.isAlive &&
                               !showTaserTag &&
-                              (activeCat === 'knife' ||
-                                (!pl.primaryWeapon && !pl.secondaryWeapon));
+                              (knifeHeld || (!pl.primaryWeapon && !pl.secondaryWeapon));
                             // In compact 288px Split View sidebar keep weapons strictly on 1 line
                             const hideNonHeldSecondary =
                               isSplitView &&
@@ -4739,8 +4707,8 @@ export default function RadarMap({
                                     )}
                                     {pl.isAlive && pl.hasC4 && !liveBombHud && (
                                       <span
-                                        className={`lh-c4 ${activeCat === 'c4' ? 'is-held' : ''}`}
-                                        title={activeCat === 'c4' ? 'C4 у руках' : 'Несе C4'}
+                                        className={`lh-c4 ${isHoldingC4 ? 'is-held' : ''}`}
+                                        title={isHoldingC4 ? 'C4 у руках' : 'Несе C4'}
                                       >
                                         C4
                                       </span>
@@ -4777,7 +4745,7 @@ export default function RadarMap({
                                       )}
                                       {showKnifeTag && (
                                         <span
-                                          className={`lh-item lh-knife ${activeCat === 'knife' ? 'is-held' : ''}`}
+                                          className={`lh-item lh-knife ${knifeHeld ? 'is-held' : ''}`}
                                         >
                                           Ніж
                                         </span>
