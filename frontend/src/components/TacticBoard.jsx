@@ -784,6 +784,8 @@ export default function TacticBoard() {
   const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
   const [saveNotice, setSaveNotice] = useState('');
   const [hoveredNuance, setHoveredNuance] = useState(null);
+  const [nuanceSideView, setNuanceSideView] = useState(null);
+  const [nuanceSiteFilter, setNuanceSiteFilter] = useState('ALL');
   const [canvasMetrics, setCanvasMetrics] = useState(() => ({
     cssSize: 780,
     dpr: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1,
@@ -837,6 +839,8 @@ export default function TacticBoard() {
   useEffect(() => {
     setActiveFloor('upper');
     setHoveredNuance(null);
+    setNuanceSideView(null);
+    setNuanceSiteFilter('ALL');
     setSnapTarget(null);
     setHoverMoveTarget(null);
     dragMoveRef.current = null;
@@ -1015,14 +1019,48 @@ export default function TacticBoard() {
     [elements, side, mapConfig.scale, mapKey, currentFloor]
   );
 
-  // Clear hovered nuance if it disappeared after user covered it with utility or cleared the board
+  const activeEvalSide = evaluation.detectedSide || side;
+  const activeNuanceSide =
+    evaluation.hasMixedSides && nuanceSideView ? nuanceSideView : activeEvalSide;
+
+  const activeSideNuances = useMemo(() => {
+    if (evaluation.hasMixedSides) {
+      return evaluation.mapNuancesBySide?.[activeNuanceSide] || [];
+    }
+    return evaluation.mapNuances || [];
+  }, [evaluation, activeNuanceSide]);
+
+  const nuanceSiteCounts = useMemo(() => {
+    const counts = { ALL: activeSideNuances.length, A: 0, Mid: 0, B: 0 };
+    for (const n of activeSideNuances) {
+      if (n.site === 'A' || n.site === 'Mid' || n.site === 'B') {
+        counts[n.site] += 1;
+      }
+    }
+    return counts;
+  }, [activeSideNuances]);
+
+  const effectiveSiteFilter =
+    nuanceSiteFilter !== 'ALL' && (nuanceSiteCounts[nuanceSiteFilter] || 0) === 0
+      ? 'ALL'
+      : nuanceSiteFilter;
+
+  const visibleNuances = useMemo(
+    () =>
+      effectiveSiteFilter === 'ALL'
+        ? activeSideNuances
+        : activeSideNuances.filter((n) => n.site === effectiveSiteFilter),
+    [activeSideNuances, effectiveSiteFilter]
+  );
+
+  // Clear hovered nuance if it disappeared after user covered it with utility, changed filter, or cleared the board
   useEffect(() => {
     if (!hoveredNuance) return;
-    const stillExists = (evaluation.mapNuances || []).some((n) => n.id === hoveredNuance.id);
+    const stillExists = visibleNuances.some((n) => n.id === hoveredNuance.id);
     if (!stillExists) {
       setHoveredNuance(null);
     }
-  }, [evaluation.mapNuances, hoveredNuance]);
+  }, [visibleNuances, hoveredNuance]);
 
   const findDraggableTarget = (pt, currentElements = visibleElements) => {
     // 1. Players (highest visual layer)
@@ -1300,6 +1338,7 @@ export default function TacticBoard() {
         id: `pen-${Date.now()}`,
         kind: 'pen',
         floor: currentFloor,
+        side,
         color: side === 'CT' ? '#38BDF8' : '#FF2A44',
         points: [pt],
       });
@@ -1888,11 +1927,12 @@ export default function TacticBoard() {
   };
 
   const currentToolMeta = TOOLS.find((t) => t.key === activeTool) || TOOLS[0];
+  const isCTEval = activeEvalSide === 'CT';
   const scoreBars = [
     { label: 'Баланс Utility', value: evaluation.scores.utilityBalance },
-    { label: 'Спейсінг і Розміни', value: evaluation.scores.spacingTrades },
+    { label: isCTEval ? 'Покриття і Кросфаєр' : 'Спейсінг і Розміни', value: evaluation.scores.spacingTrades },
     { label: 'Варіативність', value: evaluation.scores.variety },
-    { label: 'Підтримка виходу', value: evaluation.scores.executeSupport },
+    { label: isCTEval ? 'Підтримка захисту' : 'Підтримка виходу', value: evaluation.scores.executeSupport },
   ];
 
   return (
@@ -2225,14 +2265,90 @@ export default function TacticBoard() {
                 <h3 className="radar-side-title nuances-title">
                   Нюанси карти та зони ризику
                 </h3>
-                <span className="pill pill-muted mono">{mapConfig.label}</span>
+                <div className="nuances-head-meta">
+                  <span
+                    className={`side-tag side-${activeNuanceSide.toLowerCase()} mono`}
+                    title={
+                      activeNuanceSide === 'CT'
+                        ? 'Ризики та нюанси для сторони захисту (CT)'
+                        : 'Ризики та нюанси для сторони атаки (T)'
+                    }
+                  >
+                    {activeNuanceSide}
+                  </span>
+                  <span className="pill pill-muted mono">{mapConfig.label}</span>
+                </div>
               </div>
 
-              {(evaluation.mapNuances || []).length === 0 ? (
+              {evaluation.hasMixedSides && (
+                <div
+                  className="nuances-side-switch"
+                  role="group"
+                  aria-label="Перегляд ризиків за стороною"
+                >
+                  <button
+                    type="button"
+                    className={`nuances-side-btn ${activeNuanceSide === 'T' ? 'active' : ''}`}
+                    onClick={() => {
+                      setNuanceSideView('T');
+                      setNuanceSiteFilter('ALL');
+                    }}
+                  >
+                    <span>Атака (T)</span>
+                    <span className="tactic-floor-cnt mono">
+                      {evaluation.mapNuancesBySide?.T?.length || 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`nuances-side-btn ${activeNuanceSide === 'CT' ? 'active' : ''}`}
+                    onClick={() => {
+                      setNuanceSideView('CT');
+                      setNuanceSiteFilter('ALL');
+                    }}
+                  >
+                    <span>Захист (CT)</span>
+                    <span className="tactic-floor-cnt mono">
+                      {evaluation.mapNuancesBySide?.CT?.length || 0}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {activeSideNuances.length > 0 && (
+                <div className="nuances-site-filters" role="group" aria-label="Фільтр зон карти">
+                  {[
+                    { key: 'ALL', label: 'Усі' },
+                    { key: 'A', label: 'A' },
+                    { key: 'Mid', label: 'Mid' },
+                    { key: 'B', label: 'B' },
+                  ].map((siteOpt) => {
+                    const count = nuanceSiteCounts[siteOpt.key] || 0;
+                    const isSelected = effectiveSiteFilter === siteOpt.key;
+                    return (
+                      <button
+                        key={siteOpt.key}
+                        type="button"
+                        className={`nuance-site-pill mono ${isSelected ? 'active' : ''}`}
+                        disabled={siteOpt.key !== 'ALL' && count === 0}
+                        onClick={() => setNuanceSiteFilter(siteOpt.key)}
+                      >
+                        {siteOpt.label} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {visibleNuances.length === 0 ? (
                 <p className="nuances-empty">
                   {elements.length === 0
-                    ? `Намалюйте маршрути або покладіть смоки на ${mapConfig.label}, щоб виявити AWP-лінії, небезпечні кармани та контр-піки.`
-                    : `На поточних маршрутах карти ${mapConfig.label} відкритих критичних зон не виявлено.`}
+                    ? activeNuanceSide === 'CT'
+                      ? `Розставте опорників, лінії ротації або стоп-смоки на ${mapConfig.label}, щоб виявити AWP-лінії атаки, зони швидких рашів і контр-гру T.`
+                      : `Намалюйте маршрути або покладіть смоки на ${mapConfig.label}, щоб виявити AWP-лінії, небезпечні кармани та контр-піки.`
+                    : activeNuanceSide === 'CT'
+                      ? `Для поточного сетапу захисту (CT) на ${mapConfig.label} відкритих критичних ризиків не виявлено.`
+                      : `Для поточного плану атаки (T) на ${mapConfig.label} відкритих критичних зон не виявлено.`}
                 </p>
               ) : (
                 <>
@@ -2240,7 +2356,7 @@ export default function TacticBoard() {
                     Наведіть на пункт, щоб підсвітити точну позицію на карті.
                   </p>
                   <div className="nuances-list">
-                    {evaluation.mapNuances.map((nuance) => {
+                    {visibleNuances.map((nuance) => {
                       const isActive = hoveredNuance?.id === nuance.id;
                       return (
                         <button
@@ -2267,6 +2383,11 @@ export default function TacticBoard() {
                               {nuance.icon}
                             </span>
                             <strong className="nuance-callout">{nuance.callout}</strong>
+                            {nuance.site && (
+                              <span className="nuance-site-tag mono">
+                                {nuance.site === 'Mid' ? 'MID' : nuance.site}
+                              </span>
+                            )}
                             {multiLevelCfg && nuance.floor && (
                               <span className="nuance-floor-tag mono">
                                 {nuance.floor === 'lower' ? 'НИЗ' : 'ВЕРХ'}

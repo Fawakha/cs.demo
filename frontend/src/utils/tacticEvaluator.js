@@ -1,4 +1,4 @@
-import { MAP_TACTICS_DATA } from '../data/mapTacticsData.js';
+import { getMapTacticsForSide } from '../data/mapTacticsData.js';
 
 function distPx(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -25,6 +25,13 @@ function segmentIntersectsCircle(ax, ay, bx, by, cx, cy, radius) {
 
 function getElementFloor(el) {
   return el?.floor === 'lower' ? 'lower' : 'upper';
+}
+
+function inferElementSide(el) {
+  if (!el) return null;
+  if (el.side === 'CT' || el.side === 'T') return el.side;
+  if (el.kind === 'pen') return el.color === '#38BDF8' ? 'CT' : 'T';
+  return null;
 }
 
 function ccw(ax, ay, bx, by, cx, cy) {
@@ -104,9 +111,10 @@ function evaluateMapNuances({
   molotovs,
   hes,
 }) {
-  const mapData = MAP_TACTICS_DATA[mapKey];
-  if (!mapData) return [];
+  const sideData = getMapTacticsForSide(mapKey, effectiveSide);
+  if (!sideData) return [];
 
+  const isCT = effectiveSide === 'CT';
   const smokeRadiusPx = Math.max(24, 144 / Math.max(mapScale, 2));
 
   // Build floor-tagged geometric activity segments from EVERY segment of every polyline arrow, pen strokes, and players
@@ -142,15 +150,15 @@ function evaluateMapNuances({
   const nuances = [];
   const clearNades = [...molotovs, ...hes];
 
-  // 1. Open Sniper / AWP Sightlines — true segment-circle LOS intersection!
-  // A smoke counts as blocking ONLY when its radius intersects the actual line of sight (sniper -> exposed route point).
-  if (activitySegments.length > 0 && effectiveSide === 'T') {
-    for (const line of mapData.sniperLines || []) {
+  // 1. Open Sniper / AWP Sightlines — symmetric for BOTH T (CT AWP lines) and CT (T AWP / early-peek lines)!
+  // A smoke counts as blocking ONLY when its radius intersects the actual line of sight (vantage -> exposed point).
+  if (activitySegments.length > 0) {
+    for (const line of sideData.sniperLines || []) {
       const lineFloor = line.floor === 'lower' ? 'lower' : 'upper';
       const floorSmokes = smokes.filter((g) => getElementFloor(g) === lineFloor);
       const floorFlashes = flashes.filter((g) => getElementFloor(g) === lineFloor);
 
-      // Collect exposed route points that fall inside this sniper's firing zone or cross the sightline corridor
+      // Collect exposed route/position points that fall inside this sniper's firing zone or cross the sightline corridor
       const exposedPoints = [];
       for (const seg of activitySegments) {
         if (seg.floor !== lineFloor) continue;
@@ -166,7 +174,7 @@ function evaluateMapNuances({
 
       if (exposedPoints.length === 0) continue;
 
-      // Smoke blocks the sniper ONLY if every exposed route contact point has its sightline (sniper -> point) cut by a smoke circle
+      // Smoke blocks the sniper ONLY if every exposed contact point has its sightline (vantage -> point) cut by a smoke circle
       const blockedBySmoke =
         floorSmokes.length > 0 &&
         exposedPoints.every((expPt) =>
@@ -185,9 +193,11 @@ function evaluateMapNuances({
         nuances.push({
           id: line.id,
           type: 'sniper',
+          side: effectiveSide,
+          site: line.site || 'Mid',
           floor: lineFloor,
           icon: '👁',
-          badge: 'Ризик піку',
+          badge: isCT ? 'Лінія T AWP' : 'Ризик піку',
           callout: line.name,
           x: line.x,
           y: line.y,
@@ -200,26 +210,38 @@ function evaluateMapNuances({
       }
     }
 
-    // 2. Unchecked Rat Spots / Close Pockets (same floor only!)
-    for (const spot of mapData.ratSpots || []) {
+    // 2. Unchecked Rat Spots (T) / Fast Rush & Flank Vulnerabilities (CT) — same floor only!
+    for (const spot of sideData.ratSpots || []) {
       const spotFloor = spot.floor === 'lower' ? 'lower' : 'upper';
-      const routePassesNear = hasActivityNearPoint(spot.x, spot.y, spot.radius + 45, spotFloor);
-      if (!routePassesNear) continue;
+      const nearSpot = hasActivityNearPoint(spot.x, spot.y, spot.radius + (isCT ? 50 : 45), spotFloor);
+      const insideWatchedZone =
+        spot.watchX != null &&
+        spot.watchY != null &&
+        hasActivityNearPoint(spot.watchX, spot.watchY, spot.watchRadius || spot.radius + 60, spotFloor);
+
+      if (!nearSpot && !insideWatchedZone) continue;
 
       const clearedByDamageNade = clearNades.some(
-        (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 26
+        (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + (isCT ? 32 : 26)
       );
       const clearedByFlash = flashes.some(
         (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 55
       );
+      const clearedByStopSmoke =
+        Boolean(spot.allowSmoke) &&
+        smokes.some(
+          (g) => getElementFloor(g) === spotFloor && Math.hypot(g.x2 - spot.x, g.y2 - spot.y) <= spot.radius + 32
+        );
 
-      if (!clearedByDamageNade && !clearedByFlash) {
+      if (!clearedByDamageNade && !clearedByFlash && !clearedByStopSmoke) {
         nuances.push({
           id: spot.id,
           type: 'rat',
+          side: effectiveSide,
+          site: spot.site || 'Mid',
           floor: spotFloor,
           icon: '🔥',
-          badge: 'Потрібен молік',
+          badge: isCT ? (spot.allowSmoke ? 'Стоп-утиліті' : 'Ризик флангу') : 'Потрібен молік',
           callout: spot.name,
           x: spot.x,
           y: spot.y,
@@ -231,8 +253,8 @@ function evaluateMapNuances({
     }
   }
 
-  // 3. Smoke Counter-Play Nuances (relevant for both T executes and CT choke/retake smokes!)
-  for (const sn of mapData.smokeNuances || []) {
+  // 3. Side-specific Smoke Counter-Play Nuances (T execute smokes vs CT defensive/retake smokes)
+  for (const sn of sideData.smokeNuances || []) {
     const snFloor = sn.floor === 'lower' ? 'lower' : 'upper';
     const smokeMatched = smokes.some(
       (g) =>
@@ -243,9 +265,11 @@ function evaluateMapNuances({
       nuances.push({
         id: sn.id,
         type: 'smoke',
+        side: effectiveSide,
+        site: sn.site || 'Mid',
         floor: snFloor,
         icon: '🛡',
-        badge: 'Нюанс смоку',
+        badge: isCT ? 'Контр-гра T' : 'Нюанс смоку',
         callout: sn.name,
         x: sn.x,
         y: sn.y,
@@ -258,7 +282,7 @@ function evaluateMapNuances({
 
   const order = { sniper: 0, rat: 1, smoke: 2 };
   nuances.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9));
-  return nuances.slice(0, 8);
+  return nuances.slice(0, 10);
 }
 
 export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapKey = 'de_mirage' }) {
@@ -280,6 +304,10 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
   const molotovs = grenades.filter((g) => g.nadeType === 'molotov');
   const hes = grenades.filter((g) => g.nadeType === 'he');
 
+  const hasTElements = elements.some((el) => inferElementSide(el) === 'T');
+  const hasCTElements = elements.some((el) => inferElementSide(el) === 'CT');
+  const hasMixedSides = hasTElements && hasCTElements;
+
   const isEmpty = elements.length === 0;
   if (isEmpty) {
     return {
@@ -288,6 +316,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       statusTone: 'muted',
       detectedSide: effectiveSide,
       isSideAutoDetected: false,
+      hasMixedSides: false,
       scores: {
         utilityBalance: 0,
         spacingTrades: 0,
@@ -297,6 +326,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
       pros: [],
       cons: ['Додайте гравців, стрілки руху та гранати на карту, щоб отримати автоматичну оцінку тактики.'],
       mapNuances: [],
+      mapNuancesBySide: { T: [], CT: [] },
     };
   }
 
@@ -605,19 +635,35 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
   }
   varietyScore = Math.max(0, Math.min(100, Math.round(varietyScore)));
 
-  // 4. Map-specific Tactical Nuances & Risk Zones (floor-aware + true LOS smoke intersection)
-  const mapNuances = evaluateMapNuances({
-    mapKey,
-    mapScale,
-    effectiveSide,
-    players,
-    arrows,
-    strokes,
-    smokes,
-    flashes,
-    molotovs,
-    hes,
-  });
+  // 4. Map-specific Tactical Nuances & Risk Zones (symmetric for CT & T, floor-aware + true LOS smoke intersection)
+  const computeSideNuances = (targetSide) => {
+    const scoped = hasMixedSides
+      ? elements.filter((el) => inferElementSide(el) === targetSide)
+      : elements;
+    const sidePlayers = scoped.filter((el) => el.kind === 'player');
+    const sideArrows = scoped.filter((el) => el.kind === 'arrow' || el.type === 'arrow');
+    const sideStrokes = scoped.filter((el) => el.kind === 'pen');
+    const sideGrenades = scoped.filter((el) => el.kind === 'grenade');
+    return evaluateMapNuances({
+      mapKey,
+      mapScale,
+      effectiveSide: targetSide,
+      players: sidePlayers,
+      arrows: sideArrows,
+      strokes: sideStrokes,
+      smokes: sideGrenades.filter((g) => g.nadeType === 'smoke'),
+      flashes: sideGrenades.filter((g) => g.nadeType === 'flash'),
+      molotovs: sideGrenades.filter((g) => g.nadeType === 'molotov'),
+      hes: sideGrenades.filter((g) => g.nadeType === 'he'),
+    });
+  };
+
+  const mapNuances = computeSideNuances(effectiveSide);
+  const otherSide = effectiveSide === 'CT' ? 'T' : 'CT';
+  const mapNuancesBySide = {
+    [effectiveSide]: mapNuances,
+    [otherSide]: hasMixedSides ? computeSideNuances(otherSide) : [],
+  };
 
   // 5. Execute / Retake Support (floor-aware utility coverage across ALL segments of every route!)
   let supportScore = 25;
@@ -711,6 +757,7 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     statusTone,
     detectedSide: effectiveSide,
     isSideAutoDetected,
+    hasMixedSides,
     scores: {
       utilityBalance: utilityScore,
       spacingTrades: spacingScore,
@@ -720,5 +767,6 @@ export function evaluateTactic({ elements = [], side = 'T', mapScale = 5.0, mapK
     pros: pros.slice(0, 4),
     cons: cons.slice(0, 4),
     mapNuances,
+    mapNuancesBySide,
   };
 }
