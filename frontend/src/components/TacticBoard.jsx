@@ -5,6 +5,11 @@ import { evaluateTactic } from '../utils/tacticEvaluator.js';
 const CANVAS_SIZE = 1024;
 const SNAP_RADIUS_PX = 26;
 const STRATS_STORAGE_KEY = 'cs2demopulse_saved_strats_v1';
+const MAX_SAVED_STRATS = 150;
+const TACTIC_JSON_FORMAT = 'cs2demopulse-tactics';
+const TACTIC_JSON_VERSION = 1;
+const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+const VALID_NADE_TYPES = new Set(['smoke', 'flash', 'molotov', 'he']);
 
 const MAPS = Object.entries(MAP_RADAR_CONFIG).map(([key, cfg]) => ({
   key,
@@ -744,15 +749,350 @@ function renderBoardCanvas(
   return false;
 }
 
+function clampCanvasCoord(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(0, Math.min(CANVAS_SIZE, Math.round(num)));
+}
+
+function sanitizeElementForImport(rawEl, fallbackIdx = 0) {
+  if (!rawEl || typeof rawEl !== 'object') return null;
+  const el = normalizeElement(rawEl);
+  if (!el || typeof el !== 'object') return null;
+
+  const floor = el.floor === 'lower' ? 'lower' : 'upper';
+  const side = el.side === 'CT' ? 'CT' : 'T';
+  const baseId = typeof el.id === 'string' && el.id.trim() ? el.id.trim().slice(0, 64) : null;
+
+  if (el.kind === 'player') {
+    const x = clampCanvasCoord(el.x);
+    const y = clampCanvasCoord(el.y);
+    if (x == null || y == null) return null;
+    const rawNum = Math.round(Number(el.number));
+    const number = Number.isFinite(rawNum) ? Math.max(1, Math.min(5, rawNum)) : 1;
+    const role = typeof el.role === 'string' ? el.role.trim().slice(0, 14) : '';
+    return {
+      id: baseId || `p-imp-${Date.now()}-${fallbackIdx}`,
+      kind: 'player',
+      floor,
+      side,
+      number,
+      role,
+      x,
+      y,
+    };
+  }
+
+  if (el.kind === 'arrow' || el.type === 'arrow') {
+    if (!Array.isArray(el.points) || el.points.length < 2) return null;
+    const points = [];
+    for (const pt of el.points.slice(0, 128)) {
+      const x = clampCanvasCoord(pt?.x);
+      const y = clampCanvasCoord(pt?.y);
+      if (x == null || y == null) return null;
+      points.push({ x, y });
+    }
+    if (points.length < 2) return null;
+    const rawNum = el.playerNumber != null ? Math.round(Number(el.playerNumber)) : null;
+    const playerNumber =
+      rawNum != null && Number.isFinite(rawNum) && rawNum >= 1 && rawNum <= 5 ? rawNum : null;
+    return {
+      id: baseId || `arr-imp-${Date.now()}-${fallbackIdx}`,
+      kind: 'arrow',
+      type: 'arrow',
+      floor,
+      side,
+      playerId: typeof el.playerId === 'string' && el.playerId.trim() ? el.playerId.trim().slice(0, 64) : null,
+      playerNumber,
+      color: typeof el.color === 'string' && el.color.trim() ? el.color.trim().slice(0, 24) : getSideColor(side),
+      points,
+    };
+  }
+
+  if (el.kind === 'pen') {
+    if (!Array.isArray(el.points) || el.points.length < 2) return null;
+    const points = [];
+    for (const pt of el.points.slice(0, 2000)) {
+      const x = clampCanvasCoord(pt?.x);
+      const y = clampCanvasCoord(pt?.y);
+      if (x == null || y == null) return null;
+      points.push({ x, y });
+    }
+    if (points.length < 2) return null;
+    const penSide =
+      el.side === 'CT' || el.side === 'T'
+        ? el.side
+        : el.color === '#38BDF8'
+          ? 'CT'
+          : 'T';
+    return {
+      id: baseId || `pen-imp-${Date.now()}-${fallbackIdx}`,
+      kind: 'pen',
+      floor,
+      side: penSide,
+      color:
+        typeof el.color === 'string' && el.color.trim()
+          ? el.color.trim().slice(0, 24)
+          : penSide === 'CT'
+            ? '#38BDF8'
+            : '#FF2A44',
+      points,
+    };
+  }
+
+  if (el.kind === 'grenade') {
+    if (!VALID_NADE_TYPES.has(el.nadeType)) return null;
+    const x1 = clampCanvasCoord(el.x1);
+    const y1 = clampCanvasCoord(el.y1);
+    const x2 = clampCanvasCoord(el.x2);
+    const y2 = clampCanvasCoord(el.y2);
+    if (x1 == null || y1 == null || x2 == null || y2 == null) return null;
+    return {
+      id: baseId || `nade-imp-${Date.now()}-${fallbackIdx}`,
+      kind: 'grenade',
+      floor,
+      nadeType: el.nadeType,
+      side,
+      x1,
+      y1,
+      x2,
+      y2,
+    };
+  }
+
+  return null;
+}
+
+function buildElementsCanonicalSignature(elements) {
+  const canonical = (elements || []).map((raw) => {
+    const el = normalizeElement(raw);
+    const floor = el?.floor === 'lower' ? 'lower' : 'upper';
+    if (el?.kind === 'player') {
+      return ['p', floor, el.side === 'CT' ? 'CT' : 'T', el.number || 1, (el.role || '').trim(), Math.round(el.x), Math.round(el.y)];
+    }
+    if (el?.kind === 'arrow' || el?.type === 'arrow') {
+      return [
+        'a',
+        floor,
+        el.side === 'CT' ? 'CT' : 'T',
+        el.playerNumber ?? '',
+        (el.points || []).map((pt) => [Math.round(pt.x), Math.round(pt.y)]),
+      ];
+    }
+    if (el?.kind === 'pen') {
+      return [
+        'k',
+        floor,
+        el.side === 'CT' ? 'CT' : el.side === 'T' ? 'T' : '',
+        (el.points || []).map((pt) => [Math.round(pt.x), Math.round(pt.y)]),
+      ];
+    }
+    if (el?.kind === 'grenade') {
+      return [
+        'g',
+        floor,
+        el.side === 'CT' ? 'CT' : 'T',
+        el.nadeType || '',
+        Math.round(el.x1),
+        Math.round(el.y1),
+        Math.round(el.x2),
+        Math.round(el.y2),
+      ];
+    }
+    return ['?'];
+  });
+  return JSON.stringify(canonical);
+}
+
+function buildTacticFingerprint(strat) {
+  const mapKey = strat?.mapKey || '';
+  const side = strat?.side === 'CT' ? 'CT' : 'T';
+  const name = String(strat?.name || '').trim().toLowerCase();
+  return `${mapKey}|${side}|${name}|${buildElementsCanonicalSignature(strat?.elements || [])}`;
+}
+
+function makeUniqueImportName(baseName, existingNamesLowerSet) {
+  const trimmed = String(baseName || '').trim().slice(0, 80);
+  if (!existingNamesLowerSet.has(trimmed.toLowerCase())) {
+    return trimmed;
+  }
+  const firstCandidate = `${trimmed} (імпорт)`.slice(0, 80);
+  if (!existingNamesLowerSet.has(firstCandidate.toLowerCase())) {
+    return firstCandidate;
+  }
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${trimmed} (імпорт ${i})`.slice(0, 80);
+    if (!existingNamesLowerSet.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${trimmed.slice(0, 68)} (${Date.now().toString().slice(-4)})`;
+}
+
+function sanitizeImportedTacticEntry(raw, idx = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const mapKey = typeof raw.mapKey === 'string' && MAP_RADAR_CONFIG[raw.mapKey] ? raw.mapKey : null;
+  if (!mapKey) return null;
+
+  const side = raw.side === 'CT' ? 'CT' : 'T';
+  if (!Array.isArray(raw.elements) || raw.elements.length === 0) return null;
+
+  const seenElIds = new Set();
+  const cleanElements = [];
+  for (let i = 0; i < raw.elements.length; i++) {
+    const sanitized = sanitizeElementForImport(raw.elements[i], i);
+    if (!sanitized) continue;
+    let uniqueId = sanitized.id;
+    if (seenElIds.has(uniqueId)) {
+      uniqueId = `${sanitized.kind}-imp-${Date.now()}-${idx}-${i}`;
+    }
+    seenElIds.add(uniqueId);
+    cleanElements.push(uniqueId === sanitized.id ? sanitized : { ...sanitized, id: uniqueId });
+  }
+  if (cleanElements.length === 0) return null;
+
+  const mapCfg = MAP_RADAR_CONFIG[mapKey];
+  const freshEval = evaluateTactic({
+    elements: cleanElements,
+    side,
+    mapScale: mapCfg.scale,
+    mapKey,
+  });
+
+  const name =
+    typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim().slice(0, 80)
+      : `${mapCfg.label} ${side} Strat`;
+  const savedAt =
+    typeof raw.savedAt === 'string' && raw.savedAt.trim()
+      ? raw.savedAt.trim().slice(0, 16)
+      : new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+
+  return {
+    id: `strat-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    mapKey,
+    side,
+    score: freshEval.overallScore,
+    elements: cleanElements,
+    savedAt,
+    pinned: Boolean(raw.pinned),
+    source: 'imported',
+    importedAt: new Date().toISOString(),
+  };
+}
+
+function parseTacticsJsonPayload(rawText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'Некоректний JSON файл — не вдалося прочитати структуру.' };
+  }
+
+  let rawList = null;
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    if (parsed.format === TACTIC_JSON_FORMAT) {
+      if (!Array.isArray(parsed.tactics)) {
+        return { ok: false, error: 'Пошкоджений файл тактик: відсутній список tactics.' };
+      }
+      rawList = parsed.tactics;
+    } else if (Array.isArray(parsed.tactics)) {
+      rawList = parsed.tactics;
+    } else if (typeof parsed.mapKey === 'string' && Array.isArray(parsed.elements)) {
+      rawList = [parsed];
+    }
+  } else if (Array.isArray(parsed)) {
+    rawList = parsed;
+  }
+
+  if (!rawList) {
+    return { ok: false, error: 'Непідтримуваний формат файлу. Очікується .json тактики CS2DemoPulse.' };
+  }
+
+  const valid = [];
+  let invalidCount = 0;
+  for (let i = 0; i < Math.min(rawList.length, MAX_SAVED_STRATS); i++) {
+    const entry = sanitizeImportedTacticEntry(rawList[i], i);
+    if (entry) valid.push(entry);
+    else invalidCount++;
+  }
+
+  if (valid.length === 0) {
+    return { ok: false, error: 'У файлі не знайдено жодної валідної тактики для підтримуваних карт.' };
+  }
+
+  return { ok: true, tactics: valid, invalidCount };
+}
+
+function buildTacticsExportEnvelope(tacticsList, scope = 'single') {
+  return {
+    format: TACTIC_JSON_FORMAT,
+    version: TACTIC_JSON_VERSION,
+    exportedAt: new Date().toISOString(),
+    scope,
+    tactics: tacticsList.map((strat) => ({
+      id: strat.id,
+      name: strat.name,
+      mapKey: strat.mapKey,
+      side: strat.side === 'CT' ? 'CT' : 'T',
+      score: Number.isFinite(Number(strat.score)) ? Number(strat.score) : 0,
+      pinned: Boolean(strat.pinned),
+      savedAt: strat.savedAt || '',
+      elements: cloneElementsSnapshot(strat.elements || []),
+    })),
+  };
+}
+
+function sanitizeFileSlug(text, fallback = 'tactic') {
+  const cleaned = String(text || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9а-яА-ЯіІїЇєЄ_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
+function downloadJsonPayload(payload, filename) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function persistSavedStrats(nextList) {
+  try {
+    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(nextList));
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      error: 'Переповнено localStorage браузера — видаліть зайві тактики або експортуйте пак у JSON.',
+    };
+  }
+}
+
 function loadSavedStrats() {
   try {
     const raw = localStorage.getItem(STRATS_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((strat) => ({
-      ...strat,
-      elements: Array.isArray(strat.elements) ? strat.elements.map(normalizeElement) : [],
-    }));
+    return parsed
+      .filter((strat) => strat && typeof strat === 'object' && MAP_RADAR_CONFIG[strat.mapKey])
+      .map((strat) => ({
+        ...strat,
+        side: strat.side === 'CT' ? 'CT' : 'T',
+        pinned: Boolean(strat.pinned),
+        source: strat.source === 'imported' ? 'imported' : 'local',
+        elements: Array.isArray(strat.elements) ? strat.elements.map(normalizeElement) : [],
+      }));
   } catch {
     return [];
   }
@@ -761,6 +1101,8 @@ function loadSavedStrats() {
 export default function TacticBoard() {
   const canvasRef = useRef(null);
   const canvasWrapRef = useRef(null);
+  const importInputRef = useRef(null);
+  const libraryDragDepthRef = useRef(0);
   const handleUndoRef = useRef(() => {});
   const dragMoveRef = useRef(null);
   const dragHandlersRef = useRef({ move: () => {}, up: () => {} });
@@ -782,10 +1124,15 @@ export default function TacticBoard() {
   const [isDraggingMove, setIsDraggingMove] = useState(false);
   const [radarImg, setRadarImg] = useState(null);
   const [savedStrats, setSavedStrats] = useState(() => loadSavedStrats());
-  const [saveNotice, setSaveNotice] = useState('');
+  const [saveNotice, setSaveNotice] = useState(null);
   const [hoveredNuance, setHoveredNuance] = useState(null);
   const [nuanceSideView, setNuanceSideView] = useState(null);
   const [nuanceSiteFilter, setNuanceSiteFilter] = useState('ALL');
+  const [rightTab, setRightTab] = useState('nuances');
+  const [libraryMapScope, setLibraryMapScope] = useState('all');
+  const [libraryFilter, setLibraryFilter] = useState('ALL');
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [isLibraryDragOver, setIsLibraryDragOver] = useState(false);
   const [canvasMetrics, setCanvasMetrics] = useState(() => ({
     cssSize: 780,
     dpr: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1,
@@ -1775,15 +2122,15 @@ export default function TacticBoard() {
     setIsDraggingMove(false);
   };
 
-  const showSaveNotice = (message) => {
-    setSaveNotice(message);
+  const showSaveNotice = (message, tone = 'ok', duration = 3200) => {
+    setSaveNotice({ message, tone });
     if (saveNoticeTimerRef.current) {
       clearTimeout(saveNoticeTimerRef.current);
     }
     saveNoticeTimerRef.current = setTimeout(() => {
-      setSaveNotice('');
+      setSaveNotice(null);
       saveNoticeTimerRef.current = null;
-    }, 2500);
+    }, duration);
   };
 
   const handleSaveStrat = (asCopy = false) => {
@@ -1822,8 +2169,12 @@ export default function TacticBoard() {
         savedAt,
       };
       next = savedStrats.map((s, idx) => (idx === existingIndex ? updated : s));
+      const persistRes = persistSavedStrats(next);
+      if (!persistRes.ok) {
+        showSaveNotice(persistRes.error, 'error', 4500);
+        return;
+      }
       setSavedStrats(next);
-      localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
       setStratName(title);
       showSaveNotice(`Оновлено «${title}»`);
       return;
@@ -1837,11 +2188,24 @@ export default function TacticBoard() {
       score: evaluation.overallScore,
       elements: snapshotElements,
       savedAt,
+      pinned: false,
+      source: 'local',
     };
 
-    next = [entry, ...savedStrats].slice(0, 20);
+    const combined = [entry, ...savedStrats];
+    next =
+      combined.length <= MAX_SAVED_STRATS
+        ? combined
+        : [
+            ...combined.filter((s) => s.pinned),
+            ...combined.filter((s) => !s.pinned),
+          ].slice(0, MAX_SAVED_STRATS);
+    const persistRes = persistSavedStrats(next);
+    if (!persistRes.ok) {
+      showSaveNotice(persistRes.error, 'error', 4500);
+      return;
+    }
     setSavedStrats(next);
-    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
     setLoadedStratId(entry.id);
     setStratName(title);
     showSaveNotice(`Збережено «${title}»`);
@@ -1865,7 +2229,7 @@ export default function TacticBoard() {
     setConfirmClear(false);
     setMapKey(strat.mapKey);
     setActiveFloor('upper');
-    setSide(strat.side);
+    setSide(strat.side === 'CT' ? 'CT' : 'T');
     setElements(normalizedElements);
     setUndoStack([]);
     setDraftElement(null);
@@ -1878,6 +2242,18 @@ export default function TacticBoard() {
     setLoadedStratId(strat.id);
   };
 
+  const handleTogglePinStrat = (id) => {
+    const next = savedStrats.map((s) =>
+      s.id === id ? { ...s, pinned: !s.pinned } : s
+    );
+    const persistRes = persistSavedStrats(next);
+    if (!persistRes.ok) {
+      showSaveNotice(persistRes.error, 'error', 4500);
+      return;
+    }
+    setSavedStrats(next);
+  };
+
   const handleDeleteStrat = (id) => {
     if (confirmDeleteStratId !== id) {
       setConfirmDeleteStratId(id);
@@ -1888,9 +2264,214 @@ export default function TacticBoard() {
       setLoadedStratId(null);
     }
     const next = savedStrats.filter((s) => s.id !== id);
+    const persistRes = persistSavedStrats(next);
+    if (!persistRes.ok) {
+      showSaveNotice(persistRes.error, 'error', 4500);
+      return;
+    }
     setSavedStrats(next);
-    localStorage.setItem(STRATS_STORAGE_KEY, JSON.stringify(next));
   };
+
+  const handleExportCurrentJson = () => {
+    if (elements.length === 0) return;
+    const activeSaved = loadedStratId ? savedStrats.find((s) => s.id === loadedStratId) : null;
+    const exportTitle = stratName.trim() || `${mapConfig.label} ${side} Strat`;
+    const payload = buildTacticsExportEnvelope(
+      [
+        {
+          id: loadedStratId || `strat-${Date.now()}`,
+          name: exportTitle,
+          mapKey,
+          side,
+          score: evaluation.overallScore,
+          pinned: Boolean(activeSaved?.pinned),
+          savedAt: new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }),
+          elements,
+        },
+      ],
+      'single'
+    );
+    const filename = `${sanitizeFileSlug(exportTitle, `${mapKey}_${side}_strat`)}.json`;
+    downloadJsonPayload(payload, filename);
+    showSaveNotice(`Експортовано JSON «${exportTitle}»`);
+  };
+
+  const handleExportSingleStratJson = (strat) => {
+    const payload = buildTacticsExportEnvelope([strat], 'single');
+    const filename = `${sanitizeFileSlug(strat.name, `${strat.mapKey}_${strat.side}_strat`)}.json`;
+    downloadJsonPayload(payload, filename);
+    showSaveNotice(`Експортовано JSON «${strat.name}»`);
+  };
+
+  const handleExportPackJson = () => {
+    if (savedStrats.length === 0) return;
+    const payload = buildTacticsExportEnvelope(savedStrats, 'pack');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadJsonPayload(payload, `cs2demopulse_tactics_pack_${dateStamp}.json`);
+    showSaveNotice(`Експортовано пак (${savedStrats.length} тактик)`);
+  };
+
+  const handleImportJsonFile = async (file) => {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      showSaveNotice('Файл занадто великий (ліміт — 2 МБ).', 'error', 4500);
+      return;
+    }
+
+    let rawText = '';
+    try {
+      rawText = await file.text();
+    } catch {
+      showSaveNotice('Не вдалося прочитати вибраний файл.', 'error', 4500);
+      return;
+    }
+
+    const parsed = parseTacticsJsonPayload(rawText);
+    if (!parsed.ok) {
+      showSaveNotice(parsed.error, 'error', 4500);
+      return;
+    }
+
+    const existingByFingerprint = new Map();
+    const existingNamesLower = new Set();
+    for (const s of savedStrats) {
+      existingByFingerprint.set(buildTacticFingerprint(s), s);
+      existingNamesLower.add(String(s.name || '').trim().toLowerCase());
+    }
+
+    const newlyAdded = [];
+    let duplicateCount = 0;
+    let firstDuplicateMatch = null;
+
+    for (const candidate of parsed.tactics) {
+      const fp = buildTacticFingerprint(candidate);
+      if (existingByFingerprint.has(fp)) {
+        duplicateCount++;
+        if (!firstDuplicateMatch) {
+          firstDuplicateMatch = existingByFingerprint.get(fp);
+        }
+        continue;
+      }
+
+      const uniqueName = makeUniqueImportName(candidate.name, existingNamesLower);
+      const finalized = {
+        ...candidate,
+        name: uniqueName,
+      };
+      const finalFp = buildTacticFingerprint(finalized);
+      existingByFingerprint.set(finalFp, finalized);
+      existingNamesLower.add(uniqueName.toLowerCase());
+      newlyAdded.push(finalized);
+    }
+
+    if (newlyAdded.length === 0) {
+      if (firstDuplicateMatch) {
+        handleLoadStrat(firstDuplicateMatch);
+        showSaveNotice(`Вже є у бібліотеці — відкрито «${firstDuplicateMatch.name}»`);
+      } else {
+        showSaveNotice('Нових тактик для імпорту не знайдено.', 'error', 4000);
+      }
+      return;
+    }
+
+    const combined = [...newlyAdded, ...savedStrats];
+    const next =
+      combined.length <= MAX_SAVED_STRATS
+        ? combined
+        : [
+            ...combined.filter((s) => s.pinned),
+            ...combined.filter((s) => !s.pinned),
+          ].slice(0, MAX_SAVED_STRATS);
+    const persistRes = persistSavedStrats(next);
+    if (!persistRes.ok) {
+      showSaveNotice(persistRes.error, 'error', 4500);
+      return;
+    }
+
+    setSavedStrats(next);
+    const toOpen = newlyAdded[0];
+    handleLoadStrat(toOpen);
+
+    const parts = [];
+    if (newlyAdded.length === 1) {
+      parts.push(`Імпортовано і відкрито «${toOpen.name}»`);
+    } else {
+      parts.push(`Імпортовано: ${newlyAdded.length} · відкрито «${toOpen.name}»`);
+    }
+    if (duplicateCount > 0) parts.push(`дублікатів пропущено: ${duplicateCount}`);
+    if (parsed.invalidCount > 0) parts.push(`невалідних: ${parsed.invalidCount}`);
+    showSaveNotice(parts.join(' · '), 'ok', 4200);
+  };
+
+  const handleImportInputChange = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      handleImportJsonFile(file);
+    }
+  };
+
+  const triggerImportPicker = () => {
+    importInputRef.current?.click();
+  };
+
+  const handleLibraryDragEnter = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    libraryDragDepthRef.current += 1;
+    setIsLibraryDragOver(true);
+  };
+
+  const handleLibraryDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleLibraryDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    libraryDragDepthRef.current = Math.max(0, libraryDragDepthRef.current - 1);
+    if (libraryDragDepthRef.current === 0) {
+      setIsLibraryDragOver(false);
+    }
+  };
+
+  const handleLibraryDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    libraryDragDepthRef.current = 0;
+    setIsLibraryDragOver(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      handleImportJsonFile(file);
+    }
+  };
+
+  const currentMapStratCount = useMemo(
+    () => savedStrats.filter((s) => s.mapKey === mapKey).length,
+    [savedStrats, mapKey]
+  );
+
+  const importedStratCount = useMemo(
+    () => savedStrats.filter((s) => s.source === 'imported').length,
+    [savedStrats]
+  );
+
+  const effectiveLibraryFilter =
+    libraryFilter === 'IMPORTED' && importedStratCount === 0 ? 'ALL' : libraryFilter;
+
+  const filteredLibraryStrats = useMemo(() => {
+    const query = librarySearch.trim().toLowerCase();
+    const filtered = savedStrats.filter((s) => {
+      if (libraryMapScope === 'map' && s.mapKey !== mapKey) return false;
+      if (effectiveLibraryFilter === 'T' && s.side !== 'T') return false;
+      if (effectiveLibraryFilter === 'CT' && s.side !== 'CT') return false;
+      if (effectiveLibraryFilter === 'IMPORTED' && s.source !== 'imported') return false;
+      if (query && !String(s.name || '').toLowerCase().includes(query)) return false;
+      return true;
+    });
+    return filtered.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [savedStrats, libraryMapScope, mapKey, effectiveLibraryFilter, librarySearch]);
 
   const handleExportPng = () => {
     const canvas = canvasRef.current;
@@ -2089,6 +2670,30 @@ export default function TacticBoard() {
                 >
                   ⬇ PNG
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleExportCurrentJson}
+                  disabled={elements.length === 0}
+                  title="Експортувати поточну схему у переносний .json файл"
+                >
+                  ⬇ JSON
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={triggerImportPicker}
+                  title="Імпортувати тактику або пак тактик із .json файлу"
+                >
+                  ⬆ JSON
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={handleImportInputChange}
+                />
               </div>
               <input
                 type="text"
@@ -2126,8 +2731,12 @@ export default function TacticBoard() {
                 )}
               </div>
               {saveNotice && (
-                <span className="save-notice mono" role="status" aria-live="polite">
-                  {saveNotice}
+                <span
+                  className={`save-notice mono ${saveNotice.tone === 'error' ? 'is-error' : ''}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {saveNotice.message}
                 </span>
               )}
             </div>
@@ -2259,182 +2868,390 @@ export default function TacticBoard() {
               </div>
             )}
 
-            {/* Map-specific tactical nuances & risk zones with interactive canvas pulse highlight */}
-            <div className="evaluator-card nuances-card">
-              <div className="nuances-head">
-                <h3 className="radar-side-title nuances-title">
-                  Нюанси карти та зони ризику
-                </h3>
-                <div className="nuances-head-meta">
-                  <span
-                    className={`side-tag side-${activeNuanceSide.toLowerCase()} mono`}
-                    title={
-                      activeNuanceSide === 'CT'
-                        ? 'Ризики та нюанси для сторони захисту (CT)'
-                        : 'Ризики та нюанси для сторони атаки (T)'
-                    }
-                  >
-                    {activeNuanceSide}
-                  </span>
-                  <span className="pill pill-muted mono">{mapConfig.label}</span>
-                </div>
-              </div>
+            {/* Variant A: Monochrome tab switcher below pinned Rating */}
+            <div className="tactic-sidebar-tabs" role="tablist" aria-label="Розділи правої панелі">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'nuances'}
+                className={`tactic-sidebar-tab ${rightTab === 'nuances' ? 'active' : ''}`}
+                onClick={() => setRightTab('nuances')}
+              >
+                <span>Нюанси карти</span>
+                <span className="tactic-floor-cnt mono">{activeSideNuances.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'library'}
+                className={`tactic-sidebar-tab ${rightTab === 'library' ? 'active' : ''}`}
+                onClick={() => {
+                  setHoveredNuance(null);
+                  setRightTab('library');
+                }}
+              >
+                <span>Бібліотека</span>
+                <span className="tactic-floor-cnt mono">{savedStrats.length}</span>
+              </button>
+            </div>
 
-              {evaluation.hasMixedSides && (
-                <div
-                  className="nuances-side-switch"
-                  role="group"
-                  aria-label="Перегляд ризиків за стороною"
-                >
-                  <button
-                    type="button"
-                    className={`nuances-side-btn ${activeNuanceSide === 'T' ? 'active' : ''}`}
-                    onClick={() => {
-                      setNuanceSideView('T');
-                      setNuanceSiteFilter('ALL');
-                    }}
-                  >
-                    <span>Атака (T)</span>
-                    <span className="tactic-floor-cnt mono">
-                      {evaluation.mapNuancesBySide?.T?.length || 0}
+            {rightTab === 'nuances' ? (
+              /* Map-specific tactical nuances & risk zones with interactive canvas pulse highlight */
+              <div className="evaluator-card nuances-card">
+                <div className="nuances-head">
+                  <h3 className="radar-side-title nuances-title">
+                    Нюанси карти та зони ризику
+                  </h3>
+                  <div className="nuances-head-meta">
+                    <span
+                      className={`side-tag side-${activeNuanceSide.toLowerCase()} mono`}
+                      title={
+                        activeNuanceSide === 'CT'
+                          ? 'Ризики та нюанси для сторони захисту (CT)'
+                          : 'Ризики та нюанси для сторони атаки (T)'
+                      }
+                    >
+                      {activeNuanceSide}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`nuances-side-btn ${activeNuanceSide === 'CT' ? 'active' : ''}`}
-                    onClick={() => {
-                      setNuanceSideView('CT');
-                      setNuanceSiteFilter('ALL');
-                    }}
+                    <span className="pill pill-muted mono">{mapConfig.label}</span>
+                  </div>
+                </div>
+
+                {evaluation.hasMixedSides && (
+                  <div
+                    className="nuances-side-switch"
+                    role="group"
+                    aria-label="Перегляд ризиків за стороною"
                   >
-                    <span>Захист (CT)</span>
-                    <span className="tactic-floor-cnt mono">
-                      {evaluation.mapNuancesBySide?.CT?.length || 0}
-                    </span>
-                  </button>
-                </div>
-              )}
+                    <button
+                      type="button"
+                      className={`nuances-side-btn ${activeNuanceSide === 'T' ? 'active' : ''}`}
+                      onClick={() => {
+                        setNuanceSideView('T');
+                        setNuanceSiteFilter('ALL');
+                      }}
+                    >
+                      <span>Атака (T)</span>
+                      <span className="tactic-floor-cnt mono">
+                        {evaluation.mapNuancesBySide?.T?.length || 0}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`nuances-side-btn ${activeNuanceSide === 'CT' ? 'active' : ''}`}
+                      onClick={() => {
+                        setNuanceSideView('CT');
+                        setNuanceSiteFilter('ALL');
+                      }}
+                    >
+                      <span>Захист (CT)</span>
+                      <span className="tactic-floor-cnt mono">
+                        {evaluation.mapNuancesBySide?.CT?.length || 0}
+                      </span>
+                    </button>
+                  </div>
+                )}
 
-              {activeSideNuances.length > 0 && (
-                <div className="nuances-site-filters" role="group" aria-label="Фільтр зон карти">
-                  {[
-                    { key: 'ALL', label: 'Усі' },
-                    { key: 'A', label: 'A' },
-                    { key: 'Mid', label: 'Mid' },
-                    { key: 'B', label: 'B' },
-                  ].map((siteOpt) => {
-                    const count = nuanceSiteCounts[siteOpt.key] || 0;
-                    const isSelected = effectiveSiteFilter === siteOpt.key;
-                    return (
-                      <button
-                        key={siteOpt.key}
-                        type="button"
-                        className={`nuance-site-pill mono ${isSelected ? 'active' : ''}`}
-                        disabled={siteOpt.key !== 'ALL' && count === 0}
-                        onClick={() => setNuanceSiteFilter(siteOpt.key)}
-                      >
-                        {siteOpt.label} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {visibleNuances.length === 0 ? (
-                <p className="nuances-empty">
-                  {elements.length === 0
-                    ? activeNuanceSide === 'CT'
-                      ? `Розставте опорників, лінії ротації або стоп-смоки на ${mapConfig.label}, щоб виявити AWP-лінії атаки, зони швидких рашів і контр-гру T.`
-                      : `Намалюйте маршрути або покладіть смоки на ${mapConfig.label}, щоб виявити AWP-лінії, небезпечні кармани та контр-піки.`
-                    : activeNuanceSide === 'CT'
-                      ? `Для поточного сетапу захисту (CT) на ${mapConfig.label} відкритих критичних ризиків не виявлено.`
-                      : `Для поточного плану атаки (T) на ${mapConfig.label} відкритих критичних зон не виявлено.`}
-                </p>
-              ) : (
-                <>
-                  <p className="nuances-hint">
-                    Наведіть на пункт, щоб підсвітити точну позицію на карті.
-                  </p>
-                  <div className="nuances-list">
-                    {visibleNuances.map((nuance) => {
-                      const isActive = hoveredNuance?.id === nuance.id;
+                {activeSideNuances.length > 0 && (
+                  <div className="nuances-site-filters" role="group" aria-label="Фільтр зон карти">
+                    {[
+                      { key: 'ALL', label: 'Усі' },
+                      { key: 'A', label: 'A' },
+                      { key: 'Mid', label: 'Mid' },
+                      { key: 'B', label: 'B' },
+                    ].map((siteOpt) => {
+                      const count = nuanceSiteCounts[siteOpt.key] || 0;
+                      const isSelected = effectiveSiteFilter === siteOpt.key;
                       return (
                         <button
-                          key={nuance.id}
+                          key={siteOpt.key}
                           type="button"
-                          className={`nuance-item nuance-${nuance.type} ${isActive ? 'is-active' : ''}`}
-                          onMouseEnter={() => {
-                            if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
-                              setActiveFloor(nuance.floor);
-                            }
-                            setHoveredNuance(nuance);
-                          }}
-                          onMouseLeave={() => setHoveredNuance(null)}
-                          onFocus={() => {
-                            if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
-                              setActiveFloor(nuance.floor);
-                            }
-                            setHoveredNuance(nuance);
-                          }}
-                          onBlur={() => setHoveredNuance(null)}
+                          className={`nuance-site-pill mono ${isSelected ? 'active' : ''}`}
+                          disabled={siteOpt.key !== 'ALL' && count === 0}
+                          onClick={() => setNuanceSiteFilter(siteOpt.key)}
                         >
-                          <div className="nuance-top">
-                            <span className="nuance-icon" aria-hidden="true">
-                              {nuance.icon}
-                            </span>
-                            <strong className="nuance-callout">{nuance.callout}</strong>
-                            {nuance.site && (
-                              <span className="nuance-site-tag mono">
-                                {nuance.site === 'Mid' ? 'MID' : nuance.site}
-                              </span>
-                            )}
-                            {multiLevelCfg && nuance.floor && (
-                              <span className="nuance-floor-tag mono">
-                                {nuance.floor === 'lower' ? 'НИЗ' : 'ВЕРХ'}
-                              </span>
-                            )}
-                            <span className={`nuance-badge badge-${nuance.type}`}>
-                              {nuance.badge}
-                            </span>
-                          </div>
-                          <span className="nuance-msg">{nuance.message}</span>
+                          {siteOpt.label} ({count})
                         </button>
                       );
                     })}
                   </div>
-                </>
-              )}
-            </div>
+                )}
 
-            {savedStrats.length > 0 && (
-              <div className="evaluator-card saved-strats-card">
-                <h3 className="radar-side-title">Збережені тактики ({savedStrats.length})</h3>
-                <div className="saved-strats-list">
-                  {savedStrats.map((s) => (
-                    <div key={s.id} className="saved-strat-row">
-                      <button
-                        type="button"
-                        className="saved-strat-load"
-                        onClick={() => handleLoadStrat(s)}
-                      >
-                        <span className={`side-tag side-${s.side.toLowerCase()}`}>{s.side}</span>
-                        <span className="saved-strat-name">{s.name}</span>
-                        <span className="saved-strat-meta mono">
-                          {MAP_RADAR_CONFIG[s.mapKey]?.label || s.mapKey} · {s.score}/100
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn-del-strat ${confirmDeleteStratId === s.id ? 'is-confirming' : ''}`}
-                        onClick={() => handleDeleteStrat(s.id)}
-                        title={confirmDeleteStratId === s.id ? 'Підтвердити видалення тактики' : 'Видалити тактику'}
-                        aria-label={confirmDeleteStratId === s.id ? `Підтвердити видалення ${s.name}` : `Видалити тактику ${s.name}`}
-                      >
-                        {confirmDeleteStratId === s.id ? 'Так?' : '✕'}
-                      </button>
+                {visibleNuances.length === 0 ? (
+                  <p className="nuances-empty">
+                    {elements.length === 0
+                      ? activeNuanceSide === 'CT'
+                        ? `Розставте опорників, лінії ротації або стоп-смоки на ${mapConfig.label}, щоб виявити AWP-лінії атаки, зони швидких рашів і контр-гру T.`
+                        : `Намалюйте маршрути або покладіть смоки на ${mapConfig.label}, щоб виявити AWP-лінії, небезпечні кармани та контр-піки.`
+                      : activeNuanceSide === 'CT'
+                        ? `Для поточного сетапу захисту (CT) на ${mapConfig.label} відкритих критичних ризиків не виявлено.`
+                        : `Для поточного плану атаки (T) на ${mapConfig.label} відкритих критичних зон не виявлено.`}
+                  </p>
+                ) : (
+                  <>
+                    <p className="nuances-hint">
+                      Наведіть на пункт, щоб підсвітити точну позицію на карті.
+                    </p>
+                    <div className="nuances-list">
+                      {visibleNuances.map((nuance) => {
+                        const isActive = hoveredNuance?.id === nuance.id;
+                        return (
+                          <button
+                            key={nuance.id}
+                            type="button"
+                            className={`nuance-item nuance-${nuance.type} ${isActive ? 'is-active' : ''}`}
+                            onMouseEnter={() => {
+                              if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
+                                setActiveFloor(nuance.floor);
+                              }
+                              setHoveredNuance(nuance);
+                            }}
+                            onMouseLeave={() => setHoveredNuance(null)}
+                            onFocus={() => {
+                              if (multiLevelCfg && nuance.floor && nuance.floor !== currentFloor) {
+                                setActiveFloor(nuance.floor);
+                              }
+                              setHoveredNuance(nuance);
+                            }}
+                            onBlur={() => setHoveredNuance(null)}
+                          >
+                            <div className="nuance-top">
+                              <span className="nuance-icon" aria-hidden="true">
+                                {nuance.icon}
+                              </span>
+                              <strong className="nuance-callout">{nuance.callout}</strong>
+                              {nuance.site && (
+                                <span className="nuance-site-tag mono">
+                                  {nuance.site === 'Mid' ? 'MID' : nuance.site}
+                                </span>
+                              )}
+                              {multiLevelCfg && nuance.floor && (
+                                <span className="nuance-floor-tag mono">
+                                  {nuance.floor === 'lower' ? 'НИЗ' : 'ВЕРХ'}
+                                </span>
+                              )}
+                              <span className={`nuance-badge badge-${nuance.type}`}>
+                                {nuance.badge}
+                              </span>
+                            </div>
+                            <span className="nuance-msg">{nuance.message}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  ))}
+                  </>
+                )}
+              </div>
+            ) : (
+              /* Portable Tactics Library (localStorage + JSON Import/Export + Pinning + Drag-and-Drop) */
+              <div
+                className={`evaluator-card saved-strats-card library-card ${
+                  isLibraryDragOver ? 'is-drag-over' : ''
+                }`}
+                onDragEnter={handleLibraryDragEnter}
+                onDragOver={handleLibraryDragOver}
+                onDragLeave={handleLibraryDragLeave}
+                onDrop={handleLibraryDrop}
+              >
+                <div className="library-head">
+                  <h3 className="radar-side-title nuances-title">Бібліотека тактик</h3>
+                  <div className="library-head-actions">
+                    <button
+                      type="button"
+                      className="library-action-btn"
+                      onClick={triggerImportPicker}
+                      title="Імпортувати одну тактику або пак із .json файлу"
+                    >
+                      ⬆ Імпорт
+                    </button>
+                    <button
+                      type="button"
+                      className="library-action-btn"
+                      onClick={handleExportPackJson}
+                      disabled={savedStrats.length === 0}
+                      title={`Експортувати всю бібліотеку (${savedStrats.length}) одним .json файлом`}
+                    >
+                      ⬇ Пак
+                    </button>
+                  </div>
                 </div>
+
+                {saveNotice && (
+                  <div
+                    className={`library-notice mono ${saveNotice.tone === 'error' ? 'is-error' : ''}`}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {saveNotice.message}
+                  </div>
+                )}
+
+                {savedStrats.length > 0 && (
+                  <div className="library-controls">
+                    <div className="library-filter-row">
+                      <div className="library-scope-switch" role="group" aria-label="Область карт">
+                        <button
+                          type="button"
+                          className={`library-scope-btn mono ${libraryMapScope === 'map' ? 'active' : ''}`}
+                          onClick={() => setLibraryMapScope('map')}
+                        >
+                          {mapConfig.label} ({currentMapStratCount})
+                        </button>
+                        <button
+                          type="button"
+                          className={`library-scope-btn mono ${libraryMapScope === 'all' ? 'active' : ''}`}
+                          onClick={() => setLibraryMapScope('all')}
+                        >
+                          Усі ({savedStrats.length})
+                        </button>
+                      </div>
+
+                      <div className="library-filter-pills" role="group" aria-label="Фільтр сторони та джерела">
+                        {[
+                          { key: 'ALL', label: 'Усі' },
+                          { key: 'T', label: 'T' },
+                          { key: 'CT', label: 'CT' },
+                          { key: 'IMPORTED', label: 'Імпорт', disabled: importedStratCount === 0 },
+                        ].map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            className={`nuance-site-pill mono ${effectiveLibraryFilter === opt.key ? 'active' : ''}`}
+                            disabled={Boolean(opt.disabled)}
+                            onClick={() => setLibraryFilter(opt.key)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {savedStrats.length > 5 && (
+                      <div className="library-search-wrap">
+                        <input
+                          type="text"
+                          className="input library-search-input"
+                          placeholder="Пошук тактики за назвою..."
+                          value={librarySearch}
+                          onChange={(e) => setLibrarySearch(e.target.value)}
+                        />
+                        {librarySearch && (
+                          <button
+                            type="button"
+                            className="library-search-clear"
+                            onClick={() => setLibrarySearch('')}
+                            aria-label="Очистити пошук"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {savedStrats.length === 0 ? (
+                  <div className="library-empty-drop">
+                    <p className="library-empty-title">Бібліотека порожня</p>
+                    <p className="library-empty-hint">
+                      Збережіть тактику під картою або перетягніть сюди переносний{' '}
+                      <code className="mono">.json</code> файл з іншого ПК.
+                    </p>
+                    <button
+                      type="button"
+                      className="library-action-btn"
+                      onClick={triggerImportPicker}
+                    >
+                      ⬆ Вибрати .json файл
+                    </button>
+                  </div>
+                ) : filteredLibraryStrats.length === 0 ? (
+                  <div className="library-empty-filter">
+                    <p className="nuances-empty">За обраним фільтром тактик немає.</p>
+                    <button
+                      type="button"
+                      className="library-action-btn"
+                      onClick={() => {
+                        setLibraryMapScope('all');
+                        setLibraryFilter('ALL');
+                        setLibrarySearch('');
+                      }}
+                    >
+                      Скинути фільтри
+                    </button>
+                  </div>
+                ) : (
+                  <div className="saved-strats-list library-list">
+                    {filteredLibraryStrats.map((s) => {
+                      const isLoaded = loadedStratId === s.id;
+                      const isPinned = Boolean(s.pinned);
+                      return (
+                        <div
+                          key={s.id}
+                          className={`saved-strat-row ${isLoaded ? 'is-loaded' : ''} ${
+                            isPinned ? 'is-pinned' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            className={`btn-pin-strat ${isPinned ? 'is-pinned' : ''}`}
+                            onClick={() => handleTogglePinStrat(s.id)}
+                            title={isPinned ? 'Відкріпити тактику' : 'Закріпити вгорі списку'}
+                            aria-label={
+                              isPinned ? `Відкріпити ${s.name}` : `Закріпити ${s.name}`
+                            }
+                            aria-pressed={isPinned}
+                          >
+                            {isPinned ? '★' : '☆'}
+                          </button>
+                          <button
+                            type="button"
+                            className="saved-strat-load"
+                            onClick={() => handleLoadStrat(s)}
+                            title={`Відкрити «${s.name}» (${MAP_RADAR_CONFIG[s.mapKey]?.label || s.mapKey} · ${s.side})`}
+                          >
+                            <span className={`side-tag side-${s.side.toLowerCase()}`}>{s.side}</span>
+                            <span className="saved-strat-name">{s.name}</span>
+                            {s.source === 'imported' && (
+                              <span className="strat-import-tag mono" title="Імпортована з JSON">
+                                IMP
+                              </span>
+                            )}
+                            <span className="saved-strat-meta mono">
+                              {MAP_RADAR_CONFIG[s.mapKey]?.label || s.mapKey} · {s.score}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon-strat"
+                            onClick={() => handleExportSingleStratJson(s)}
+                            title={`Експортувати «${s.name}» у .json`}
+                            aria-label={`Експортувати тактику ${s.name} у JSON`}
+                          >
+                            ⬇
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn-del-strat ${confirmDeleteStratId === s.id ? 'is-confirming' : ''}`}
+                            onClick={() => handleDeleteStrat(s.id)}
+                            title={confirmDeleteStratId === s.id ? 'Підтвердити видалення тактики' : 'Видалити тактику'}
+                            aria-label={confirmDeleteStratId === s.id ? `Підтвердити видалення ${s.name}` : `Видалити тактику ${s.name}`}
+                          >
+                            {confirmDeleteStratId === s.id ? 'Так?' : '✕'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {savedStrats.length > 0 && (
+                  <p className="library-drop-hint mono">
+                    {isLibraryDragOver
+                      ? 'Відпустіть .json файл, щоб імпортувати та відкрити'
+                      : 'Перетягніть .json файл сюди для миттєвого імпорту'}
+                  </p>
+                )}
               </div>
             )}
           </aside>
